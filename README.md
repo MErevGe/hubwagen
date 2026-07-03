@@ -91,3 +91,10 @@ go test -tags e2e ./internal/e2e -v \
   -nexus-url=https://nexus.example.com -nexus-repo=headlamp-plugins \
   -nexus-user=<user> -nexus-pass=<password>
 ```
+
+## Contributing / release flow
+
+`main` is protected: changes land via pull request with a green `test`
+check (no direct pushes). Every merged PR is automatically tagged with the
+next patch version and published as a GitHub release by the Release
+workflow.

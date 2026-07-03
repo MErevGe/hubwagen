@@ -15,8 +15,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Install Fyne build dependencies
@@ -28,10 +28,10 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
@@ -85,7 +85,7 @@ jobs:
           cp dist/hubwagen.exe softgl/
           cp mesa/x64/opengl32.dll softgl/
           cp mesa/x64/libgallium_wgl.dll softgl/ 2>/dev/null || true
-          cp mesa/license.rst softgl/MESA-LICENSE.rst 2>/dev/null || true
+          find mesa -maxdepth 2 -iname '*license*' -exec cp {} softgl/ \;
           cat > softgl/README.txt <<'EOF'
           Hubwagen with CPU software rendering (Mesa llvmpipe).
 

@@ -30,9 +30,20 @@ func (glFailureWatcher) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// ignoreWriteErrors keeps a MultiWriter alive when a sink fails: in GUI mode
+// (-H=windowsgui) os.Stderr has no valid handle and every write errors, which
+// would otherwise stop MultiWriter before later sinks run.
+type ignoreWriteErrors struct{ w io.Writer }
+
+func (i ignoreWriteErrors) Write(p []byte) (int, error) {
+	_, _ = i.w.Write(p)
+
+	return len(p), nil
+}
+
 func main() {
 	prepareRenderer()
-	log.SetOutput(io.MultiWriter(os.Stderr, glFailureWatcher{}))
+	log.SetOutput(io.MultiWriter(glFailureWatcher{}, ignoreWriteErrors{os.Stderr}))
 
 	// The Windows build runs without a console (-H=windowsgui), so startup
 	// failures such as a missing OpenGL driver would be invisible otherwise.

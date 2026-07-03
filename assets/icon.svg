@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect x="16" y="16" width="480" height="480" rx="96" fill="#243B53"/>
+  <!-- package riding on the fork -->
+  <rect x="268" y="170" width="130" height="120" rx="10" fill="#D9A05B"/>
+  <rect x="322" y="170" width="22" height="120" fill="#B97E3F"/>
+  <!-- fork -->
+  <rect x="212" y="290" width="244" height="28" rx="12" fill="#F76B15"/>
+  <!-- load roller -->
+  <circle cx="424" cy="348" r="20" fill="#E8EAED"/>
+  <circle cx="424" cy="348" r="9" fill="#243B53"/>
+  <!-- hydraulic body -->
+  <rect x="172" y="234" width="66" height="106" rx="20" fill="#F76B15"/>
+  <!-- steer wheel -->
+  <circle cx="205" cy="356" r="38" fill="#E8EAED"/>
+  <circle cx="205" cy="356" r="17" fill="#243B53"/>
+  <!-- handle -->
+  <path d="M197 246 L152 112" stroke="#F76B15" stroke-width="28" stroke-linecap="round"/>
+  <!-- grip -->
+  <path d="M108 100 L168 82" stroke="#F76B15" stroke-width="28" stroke-linecap="round"/>
+</svg>

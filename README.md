@@ -1,5 +1,7 @@
 # Hubwagen
 
+<img src="assets/icon.svg" width="96" align="right" alt="Hubwagen icon">
+
 Hubwagen hauls Headlamp plugins from [Artifact Hub](https://artifacthub.io)
 into your own Nexus repository — like a pallet truck for plugin artifacts.
 
@@ -17,10 +19,26 @@ The resulting catalog URL
 (`https://<nexus>/repository/<repo>/index.json`) can be added directly in
 Headlamp under *Plugin Manager → Catalog Settings → Static index*.
 
+## Releases
+
+Every push to `main` runs the release pipeline: it tests, builds, bumps the
+patch version, tags it and publishes a GitHub release with three artifacts:
+
+- `hubwagen-linux-amd64.tar.gz`
+- `hubwagen-windows-amd64.zip`
+- `hubwagen-windows-amd64-softgl.zip` — Windows build bundled with Mesa
+  llvmpipe DLLs for machines **without GPU acceleration** (VMs, RDP): keep
+  the DLLs next to the exe and everything renders on the CPU.
+
 ## Usage
 
 Start `hubwagen` (Linux) or `hubwagen.exe` (Windows) — no installation
 required.
+
+Fyne (the GUI toolkit) requires OpenGL 2.0+. Windows VMs without 3D
+acceleration only expose OpenGL 1.1, so use the `softgl` bundle there. On
+Linux, Mesa provides a software fallback out of the box
+(`LIBGL_ALWAYS_SOFTWARE=1` forces it).
 
 - **Browse Artifact Hub**: search, select a plugin, press *Download*.
 - **Local Repository**: shows downloaded archives and a live preview of the

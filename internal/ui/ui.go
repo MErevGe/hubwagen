@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
 
+	"github.com/MErevGe/hubwagen/assets"
 	"github.com/MErevGe/hubwagen/internal/hub"
 	"github.com/MErevGe/hubwagen/internal/workspace"
 )
@@ -32,8 +33,9 @@ type App struct {
 }
 
 // Run opens the main window and blocks until the application exits.
-func Run() error {
+func Run(version string) error {
 	fyneApp := app.NewWithID("com.merevge.hubwagen")
+	fyneApp.SetIcon(assets.AppIcon)
 
 	workspaceDir := defaultWorkspaceDir()
 
@@ -48,7 +50,12 @@ func Run() error {
 		workspace: ws,
 	}
 
-	application.window = fyneApp.NewWindow("Hubwagen")
+	title := "Hubwagen"
+	if version != "" && version != "dev" {
+		title += " " + version
+	}
+
+	application.window = fyneApp.NewWindow(title)
 	application.window.Resize(fyne.NewSize(1000, 640))
 
 	application.localTab = newLocalTab(application)

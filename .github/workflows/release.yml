@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  MESA_VERSION: "26.1.3"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Fyne build dependencies
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgl1-mesa-dev xorg-dev libxkbcommon-dev
+      - run: go vet ./...
+      - run: go test ./internal/...
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl1-mesa-dev xorg-dev libxkbcommon-dev gcc-mingw-w64-x86-64
+
+      - name: Determine next version
+        id: version
+        run: |
+          if git tag --points-at HEAD | grep -q '^v'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "HEAD is already tagged, skipping release."
+            exit 0
+          fi
+          latest=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          if [ -z "$latest" ]; then
+            version="v0.1.0"
+          else
+            IFS=. read -r major minor patch <<<"${latest#v}"
+            version="v$major.$minor.$((patch + 1))"
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Next version: $version"
+
+      - name: Build Linux binary
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          mkdir -p dist
+          go build -ldflags "-s -w -X main.version=${{ steps.version.outputs.version }}" \
+            -o dist/hubwagen ./cmd/hubwagen
+          tar -C dist -czf hubwagen-linux-amd64.tar.gz hubwagen
+
+      - name: Build Windows binary
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc GOOS=windows GOARCH=amd64 \
+            go build -ldflags "-s -w -H=windowsgui -X main.version=${{ steps.version.outputs.version }}" \
+            -o dist/hubwagen.exe ./cmd/hubwagen
+          (cd dist && zip -q ../hubwagen-windows-amd64.zip hubwagen.exe)
+
+      - name: Build Windows software-rendering bundle (Mesa llvmpipe)
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          curl -sL -o mesa.7z \
+            "https://github.com/pal1000/mesa-dist-win/releases/download/${MESA_VERSION}/mesa3d-${MESA_VERSION}-release-msvc.7z"
+          7z x -omesa mesa.7z >/dev/null
+          mkdir -p softgl
+          cp dist/hubwagen.exe softgl/
+          cp mesa/x64/opengl32.dll softgl/
+          cp mesa/x64/libgallium_wgl.dll softgl/ 2>/dev/null || true
+          cp mesa/license.rst softgl/MESA-LICENSE.rst 2>/dev/null || true
+          cat > softgl/README.txt <<'EOF'
+          Hubwagen with CPU software rendering (Mesa llvmpipe).
+
+          Use this bundle on machines/VMs without GPU acceleration: keep the
+          DLLs next to hubwagen.exe and Windows will render via CPU.
+          On machines with a working GPU, use the normal bundle instead.
+          EOF
+          (cd softgl && zip -q ../hubwagen-windows-amd64-softgl.zip ./*)
+
+      - name: Tag and publish release
+        if: steps.version.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.version }}" \
+            --target "$GITHUB_SHA" \
+            --title "Hubwagen ${{ steps.version.outputs.version }}" \
+            --generate-notes \
+            hubwagen-linux-amd64.tar.gz \
+            hubwagen-windows-amd64.zip \
+            hubwagen-windows-amd64-softgl.zip

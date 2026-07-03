@@ -1,0 +1,131 @@
+package nexus_test
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/MErevGe/hubwagen/internal/nexus"
+)
+
+func newNexusStub(t *testing.T, uploads map[string][]byte) *httptest.Server {
+	t.Helper()
+
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/service/rest/v1/status", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	mux.HandleFunc("/service/rest/v1/assets", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("repository") != "headlamp-plugins" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		io.WriteString(w, `{"items": []}`)
+	})
+
+	mux.HandleFunc("/repository/headlamp-plugins/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != "jan" || pass != "secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		body, _ := io.ReadAll(r.Body)
+		uploads[r.URL.Path] = body
+		w.WriteHeader(http.StatusCreated)
+	})
+
+	return httptest.NewServer(mux)
+}
+
+func TestTestConnection(t *testing.T) {
+	server := newNexusStub(t, map[string][]byte{})
+	defer server.Close()
+
+	client, err := nexus.NewClient(server.URL, "headlamp-plugins", "jan", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := client.TestConnection(context.Background()); err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+
+	wrongRepo, _ := nexus.NewClient(server.URL, "does-not-exist", "jan", "secret")
+	if err := wrongRepo.TestConnection(context.Background()); err == nil {
+		t.Fatal("expected error for unknown repository")
+	}
+}
+
+func TestUploadFileAndBytes(t *testing.T) {
+	uploads := map[string][]byte{}
+	server := newNexusStub(t, uploads)
+	defer server.Close()
+
+	client, err := nexus.NewClient(server.URL+"/", "headlamp-plugins", "jan", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	localFile := filepath.Join(t.TempDir(), "plugin.tar.gz")
+	if err := os.WriteFile(localFile, []byte("archive-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	if err := client.UploadFile(ctx, localFile, "plugins/p/1.0.0/plugin.tar.gz"); err != nil {
+		t.Fatalf("upload file: %v", err)
+	}
+
+	if err := client.UploadBytes(ctx, []byte(`{"plugins":[]}`), "index.json"); err != nil {
+		t.Fatalf("upload bytes: %v", err)
+	}
+
+	if string(uploads["/repository/headlamp-plugins/plugins/p/1.0.0/plugin.tar.gz"]) != "archive-bytes" {
+		t.Fatalf("archive upload missing or wrong: %v", uploads)
+	}
+
+	if string(uploads["/repository/headlamp-plugins/index.json"]) != `{"plugins":[]}` {
+		t.Fatalf("index upload missing or wrong: %v", uploads)
+	}
+}
+
+func TestUploadReportsAuthError(t *testing.T) {
+	server := newNexusStub(t, map[string][]byte{})
+	defer server.Close()
+
+	client, err := nexus.NewClient(server.URL, "headlamp-plugins", "jan", "wrong-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = client.UploadBytes(context.Background(), []byte("x"), "index.json")
+	if err == nil {
+		t.Fatal("expected auth error")
+	}
+}
+
+func TestNewClientValidatesURL(t *testing.T) {
+	for _, bad := range []string{"", "ftp://x", "not a url"} {
+		if _, err := nexus.NewClient(bad, "repo", "", ""); err == nil {
+			t.Errorf("NewClient(%q): expected error", bad)
+		}
+	}
+
+	if _, err := nexus.NewClient("https://nexus.example.com", "", "", ""); err == nil {
+		t.Error("expected error for empty repository")
+	}
+}

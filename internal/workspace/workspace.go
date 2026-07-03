@@ -1,0 +1,205 @@
+// Package workspace manages the local download directory: which plugin
+// archives exist, their metadata, and the generated index.json.
+package workspace
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/MErevGe/hubwagen/internal/hub"
+)
+
+const metadataFile = "hubwagen.json"
+
+// Plugin is one downloaded plugin archive plus its catalog metadata.
+type Plugin struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName,omitempty"`
+	Description string `json:"description,omitempty"`
+	Version     string `json:"version"`
+	File        string `json:"file"`
+	Checksum    string `json:"checksum"`
+	Homepage    string `json:"homepage,omitempty"`
+	LogoURL     string `json:"logoUrl,omitempty"`
+}
+
+// IndexEntry is one entry of the generated index.json, in the format the
+// Headlamp in-cluster plugin manager consumes.
+type IndexEntry struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName,omitempty"`
+	Description string `json:"description,omitempty"`
+	Version     string `json:"version"`
+	ArchiveURL  string `json:"archiveUrl"`
+	Checksum    string `json:"checksum"`
+	Homepage    string `json:"homepage,omitempty"`
+	LogoURL     string `json:"logoUrl,omitempty"`
+}
+
+// Index is the generated index.json document.
+type Index struct {
+	Plugins []IndexEntry `json:"plugins"`
+}
+
+// Workspace is a directory holding downloaded archives and hubwagen.json.
+type Workspace struct {
+	Dir string
+}
+
+func Open(dir string) (*Workspace, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+
+	return &Workspace{Dir: dir}, nil
+}
+
+// Plugins returns the metadata of all downloaded plugins, sorted by name.
+// Entries whose archive file disappeared are skipped.
+func (w *Workspace) Plugins() ([]Plugin, error) {
+	plugins, err := w.readMetadata()
+	if err != nil {
+		return nil, err
+	}
+
+	existing := plugins[:0]
+
+	for _, p := range plugins {
+		if _, err := os.Stat(filepath.Join(w.Dir, p.File)); err == nil {
+			existing = append(existing, p)
+		}
+	}
+
+	sort.Slice(existing, func(i, j int) bool { return existing[i].Name < existing[j].Name })
+
+	return existing, nil
+}
+
+// Add records a downloaded release. An existing entry with the same name is
+// replaced; its old archive file is removed if the file name changed.
+func (w *Workspace) Add(release *hub.Release, fileName string) error {
+	plugins, err := w.readMetadata()
+	if err != nil {
+		return err
+	}
+
+	entry := Plugin{
+		Name:        release.Name,
+		DisplayName: release.DisplayName,
+		Description: release.Description,
+		Version:     release.Version,
+		File:        fileName,
+		Checksum:    release.Checksum,
+		Homepage:    release.HomeURL,
+		LogoURL:     release.LogoURL,
+	}
+
+	kept := make([]Plugin, 0, len(plugins)+1)
+
+	for _, p := range plugins {
+		if p.Name == entry.Name {
+			if p.File != entry.File {
+				os.Remove(filepath.Join(w.Dir, p.File))
+			}
+
+			continue
+		}
+
+		kept = append(kept, p)
+	}
+
+	kept = append(kept, entry)
+
+	return w.writeMetadata(kept)
+}
+
+// Remove deletes a plugin's metadata entry and its archive file.
+func (w *Workspace) Remove(name string) error {
+	plugins, err := w.readMetadata()
+	if err != nil {
+		return err
+	}
+
+	kept := make([]Plugin, 0, len(plugins))
+
+	for _, p := range plugins {
+		if p.Name == name {
+			os.Remove(filepath.Join(w.Dir, p.File))
+			continue
+		}
+
+		kept = append(kept, p)
+	}
+
+	return w.writeMetadata(kept)
+}
+
+// ArchivePath returns the absolute path of a plugin's archive file.
+func (w *Workspace) ArchivePath(p Plugin) string {
+	return filepath.Join(w.Dir, p.File)
+}
+
+// RemotePath returns the path of a plugin archive below the Nexus repository
+// root, e.g. "plugins/my-plugin/1.0.0/my-plugin-1.0.0.tar.gz".
+func RemotePath(p Plugin) string {
+	return fmt.Sprintf("plugins/%s/%s/%s", p.Name, p.Version, p.File)
+}
+
+// BuildIndex generates the index.json content. baseURL is the URL under which
+// the repository root will be reachable, e.g.
+// "https://nexus.example.com/repository/headlamp-plugins".
+func BuildIndex(plugins []Plugin, baseURL string) ([]byte, error) {
+	base := strings.TrimSuffix(baseURL, "/")
+	index := Index{Plugins: make([]IndexEntry, 0, len(plugins))}
+
+	for _, p := range plugins {
+		index.Plugins = append(index.Plugins, IndexEntry{
+			Name:        p.Name,
+			DisplayName: p.DisplayName,
+			Description: p.Description,
+			Version:     p.Version,
+			ArchiveURL:  base + "/" + RemotePath(p),
+			Checksum:    p.Checksum,
+			Homepage:    p.Homepage,
+			LogoURL:     p.LogoURL,
+		})
+	}
+
+	return json.MarshalIndent(index, "", "  ")
+}
+
+func (w *Workspace) readMetadata() ([]Plugin, error) {
+	content, err := os.ReadFile(filepath.Join(w.Dir, metadataFile))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+
+		return nil, err
+	}
+
+	var doc struct {
+		Plugins []Plugin `json:"plugins"`
+	}
+
+	if err := json.Unmarshal(content, &doc); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", metadataFile, err)
+	}
+
+	return doc.Plugins, nil
+}
+
+func (w *Workspace) writeMetadata(plugins []Plugin) error {
+	sort.Slice(plugins, func(i, j int) bool { return plugins[i].Name < plugins[j].Name })
+
+	content, err := json.MarshalIndent(map[string]any{"plugins": plugins}, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(filepath.Join(w.Dir, metadataFile), content, 0o644)
+}

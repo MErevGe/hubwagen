@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"log"
 	"os"
+	"strings"
 
 	"github.com/MErevGe/hubwagen/internal/ui"
 )
@@ -10,7 +13,27 @@ import (
 // version is set at build time via -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
 
+// glFailureWatcher scans Fyne's log output for the window creation error that
+// GLFW reports when no usable OpenGL driver exists. Fyne only logs it and
+// keeps running headless, which would look like a hang to the user.
+type glFailureWatcher struct{}
+
+func (glFailureWatcher) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "window creation error") ||
+		strings.Contains(string(p), "APIUnavailable") {
+		reportFatal("No usable OpenGL driver found. " +
+			"On machines without GPU acceleration (VMs, RDP) use the 'softgl' " +
+			"download, which bundles a CPU renderer.")
+		os.Exit(1)
+	}
+
+	return len(p), nil
+}
+
 func main() {
+	prepareRenderer()
+	log.SetOutput(io.MultiWriter(os.Stderr, glFailureWatcher{}))
+
 	// The Windows build runs without a console (-H=windowsgui), so startup
 	// failures such as a missing OpenGL driver would be invisible otherwise.
 	defer func() {

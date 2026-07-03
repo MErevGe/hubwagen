@@ -78,8 +78,10 @@ jobs:
       - name: Build Windows software-rendering bundle (Mesa llvmpipe)
         if: steps.version.outputs.skip == 'false'
         run: |
+          # The MinGW build is self-contained; the MSVC build silently fails to
+          # load on machines without the Visual C++ redistributable (fresh VMs).
           curl -sL -o mesa.7z \
-            "https://github.com/pal1000/mesa-dist-win/releases/download/${MESA_VERSION}/mesa3d-${MESA_VERSION}-release-msvc.7z"
+            "https://github.com/pal1000/mesa-dist-win/releases/download/${MESA_VERSION}/mesa3d-${MESA_VERSION}-release-mingw.7z"
           7z x -omesa mesa.7z >/dev/null
           mkdir -p softgl
           cp dist/hubwagen.exe softgl/

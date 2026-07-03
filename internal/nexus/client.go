@@ -22,12 +22,19 @@ type Client struct {
 	HTTP       *http.Client
 }
 
-func NewClient(baseURL, repository, username, password string) (*Client, error) {
+// NewClient validates the settings. Plain http URLs are refused unless
+// allowHTTP is set, because Basic auth sends the credentials in cleartext.
+func NewClient(baseURL, repository, username, password string, allowHTTP bool) (*Client, error) {
 	base := strings.TrimSuffix(strings.TrimSpace(baseURL), "/")
 
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("invalid Nexus URL %q", baseURL)
+	}
+
+	if u.Scheme == "http" && !allowHTTP {
+		return nil, fmt.Errorf(
+			"refusing to send credentials over plain http; use https or enable 'Allow insecure HTTP'")
 	}
 
 	if repository == "" {

@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	prefNexusURL   = "nexus.url"
-	prefNexusRepo  = "nexus.repository"
-	prefNexusUser  = "nexus.username"
-	prefNexusPass  = "nexus.password"
-	prefHubBaseURL = "artifacthub.url"
+	prefNexusURL       = "nexus.url"
+	prefNexusRepo      = "nexus.repository"
+	prefNexusUser      = "nexus.username"
+	prefNexusPass      = "nexus.password"
+	prefNexusAllowHTTP = "nexus.allowHttp"
+	prefHubBaseURL     = "artifacthub.url"
 )
 
 // App holds the shared state of the running application.

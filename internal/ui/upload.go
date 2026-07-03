@@ -29,6 +29,14 @@ func newUploadTab(application *App) fyne.CanvasObject {
 	passEntry := widget.NewPasswordEntry()
 	passEntry.SetText(prefs.String(prefNexusPass))
 
+	// The preferences file is plain JSON, so persisting the password is a
+	// deliberate opt-in and off by default.
+	rememberPass := widget.NewCheck("Remember password (stored unencrypted)", nil)
+	rememberPass.SetChecked(prefs.String(prefNexusPass) != "")
+
+	allowHTTP := widget.NewCheck("Allow insecure HTTP (credentials sent in cleartext)", nil)
+	allowHTTP.SetChecked(prefs.Bool(prefNexusAllowHTTP))
+
 	logView := widget.NewMultiLineEntry()
 	logView.Wrapping = fyne.TextWrapOff
 	logView.TextStyle = fyne.TextStyle{Monospace: true}
@@ -44,14 +52,21 @@ func newUploadTab(application *App) fyne.CanvasObject {
 		prefs.SetString(prefNexusURL, urlEntry.Text)
 		prefs.SetString(prefNexusRepo, repoEntry.Text)
 		prefs.SetString(prefNexusUser, userEntry.Text)
-		prefs.SetString(prefNexusPass, passEntry.Text)
+		prefs.SetBool(prefNexusAllowHTTP, allowHTTP.Checked)
+
+		if rememberPass.Checked {
+			prefs.SetString(prefNexusPass, passEntry.Text)
+		} else {
+			prefs.RemoveValue(prefNexusPass)
+		}
 	}
 
 	newClient := func() (*nexus.Client, error) {
 		saveSettings()
 		application.localTab.refresh()
 
-		return nexus.NewClient(urlEntry.Text, repoEntry.Text, userEntry.Text, passEntry.Text)
+		return nexus.NewClient(urlEntry.Text, repoEntry.Text, userEntry.Text, passEntry.Text,
+			allowHTTP.Checked)
 	}
 
 	testButton := widget.NewButton("Test connection", func() {
@@ -127,6 +142,8 @@ func newUploadTab(application *App) fyne.CanvasObject {
 		widget.NewFormItem("Repository", repoEntry),
 		widget.NewFormItem("Username", userEntry),
 		widget.NewFormItem("Password", passEntry),
+		widget.NewFormItem("", rememberPass),
+		widget.NewFormItem("", allowHTTP),
 	)
 
 	buttons := container.NewHBox(testButton, uploadButton)

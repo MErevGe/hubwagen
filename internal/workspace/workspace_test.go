@@ -136,3 +136,38 @@ func TestBuildIndex(t *testing.T) {
 		t.Fatalf("incomplete entry: %+v", entry)
 	}
 }
+
+func TestAddRejectsUnsafeEntries(t *testing.T) {
+	ws, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	release := &hub.Release{
+		Package:  hub.Package{Name: "../evil", Version: "1.0.0"},
+		Checksum: "sha256:ed9a6aab3a24ed6fcea788a93f5c14edf91a7013986ba8dfa8471a5b60a8dc40",
+	}
+
+	if err := ws.Add(release, "../evil-1.0.0.tar.gz"); err == nil {
+		t.Fatal("expected error for unsafe entry")
+	}
+}
+
+func TestPluginsSkipsTamperedMetadata(t *testing.T) {
+	dir := t.TempDir()
+	metadata := `{"plugins": [{"name": "../evil", "version": "1.0.0", "file": "../../evil.tar.gz", "checksum": "x"}]}`
+
+	if err := os.WriteFile(filepath.Join(dir, "hubwagen.json"), []byte(metadata), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ws, err := workspace.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plugins, err := ws.Plugins()
+	if err != nil || len(plugins) != 0 {
+		t.Fatalf("tampered entry must be skipped, got %+v (%v)", plugins, err)
+	}
+}

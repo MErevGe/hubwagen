@@ -43,12 +43,16 @@ Linux, Mesa provides a software fallback out of the box
 - **Browse Artifact Hub**: search, select a plugin, press *Download*.
 - **Local Repository**: shows downloaded archives and a live preview of the
   generated `index.json`.
-- **Upload to Nexus**: enter the Nexus base URL (e.g. `http://nexus:8081`),
-  the raw hosted repository name, username and password, then
-  *Test connection* and *Upload plugins + index.json*.
+- **Upload to Nexus**: enter the Nexus base URL (e.g.
+  `https://nexus.example.com`), the raw hosted repository name, username and
+  password, then *Test connection* and *Upload plugins + index.json*.
 
-Settings are persisted between runs (including the password, stored in the
-Fyne preferences file of your user profile — treat accordingly).
+Prefer `https://` URLs: HTTP Basic auth sends the credentials in cleartext,
+so plain `http://` requires ticking *Allow insecure HTTP* explicitly.
+
+URL, repository and username are persisted between runs. The password is
+only persisted if *Remember password* is enabled — the Fyne preferences
+file is plain JSON, so it is stored unencrypted.
 
 ### Nexus prerequisites
 
@@ -84,6 +88,6 @@ Hub and fetches it back anonymously):
 
 ```
 go test -tags e2e ./internal/e2e -v \
-  -nexus-url=http://nexus:8081 -nexus-repo=headlamp-plugins \
+  -nexus-url=https://nexus.example.com -nexus-repo=headlamp-plugins \
   -nexus-user=<user> -nexus-pass=<password>
 ```

@@ -132,3 +132,25 @@ func TestNormalizeChecksum(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadRejectsUnsafeNameAndVersion(t *testing.T) {
+	client := hub.NewClient("")
+
+	for _, release := range []*hub.Release{
+		{Package: hub.Package{Name: "../evil", Version: "1.0.0"}},
+		{Package: hub.Package{Name: "ok", Version: "../1.0.0"}},
+		{Package: hub.Package{Name: "a\\b", Version: "1.0.0"}},
+		{Package: hub.Package{Name: ".hidden", Version: "1.0.0"}},
+	} {
+		dir := t.TempDir()
+
+		if _, err := client.Download(context.Background(), release, dir); err == nil {
+			t.Errorf("Download with name=%q version=%q: expected error",
+				release.Name, release.Version)
+		}
+
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("unexpected files written for %q", release.Name)
+		}
+	}
+}

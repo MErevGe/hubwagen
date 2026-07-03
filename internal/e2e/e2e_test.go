@@ -72,7 +72,7 @@ func TestHubToNexusRoundTrip(t *testing.T) {
 	}
 
 	// 3. Upload archive and generated index to the real Nexus.
-	nexusClient, err := nexus.NewClient(*nexusURL, *nexusRepo, *nexusUser, *nexusPass)
+	nexusClient, err := nexus.NewClient(*nexusURL, *nexusRepo, *nexusUser, *nexusPass, true)
 	if err != nil {
 		t.Fatal(err)
 	}

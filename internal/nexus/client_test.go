@@ -54,7 +54,7 @@ func TestTestConnection(t *testing.T) {
 	server := newNexusStub(t, map[string][]byte{})
 	defer server.Close()
 
-	client, err := nexus.NewClient(server.URL, "headlamp-plugins", "jan", "secret")
+	client, err := nexus.NewClient(server.URL, "headlamp-plugins", "jan", "secret", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestTestConnection(t *testing.T) {
 		t.Fatalf("expected success, got %v", err)
 	}
 
-	wrongRepo, _ := nexus.NewClient(server.URL, "does-not-exist", "jan", "secret")
+	wrongRepo, _ := nexus.NewClient(server.URL, "does-not-exist", "jan", "secret", true)
 	if err := wrongRepo.TestConnection(context.Background()); err == nil {
 		t.Fatal("expected error for unknown repository")
 	}
@@ -74,7 +74,7 @@ func TestUploadFileAndBytes(t *testing.T) {
 	server := newNexusStub(t, uploads)
 	defer server.Close()
 
-	client, err := nexus.NewClient(server.URL+"/", "headlamp-plugins", "jan", "secret")
+	client, err := nexus.NewClient(server.URL+"/", "headlamp-plugins", "jan", "secret", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestUploadReportsAuthError(t *testing.T) {
 	server := newNexusStub(t, map[string][]byte{})
 	defer server.Close()
 
-	client, err := nexus.NewClient(server.URL, "headlamp-plugins", "jan", "wrong-password")
+	client, err := nexus.NewClient(server.URL, "headlamp-plugins", "jan", "wrong-password", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,12 +120,26 @@ func TestUploadReportsAuthError(t *testing.T) {
 
 func TestNewClientValidatesURL(t *testing.T) {
 	for _, bad := range []string{"", "ftp://x", "not a url"} {
-		if _, err := nexus.NewClient(bad, "repo", "", ""); err == nil {
+		if _, err := nexus.NewClient(bad, "repo", "", "", true); err == nil {
 			t.Errorf("NewClient(%q): expected error", bad)
 		}
 	}
 
-	if _, err := nexus.NewClient("https://nexus.example.com", "", "", ""); err == nil {
+	if _, err := nexus.NewClient("https://nexus.example.com", "", "", "", true); err == nil {
 		t.Error("expected error for empty repository")
+	}
+}
+
+func TestNewClientRefusesPlainHTTPWithoutOptIn(t *testing.T) {
+	if _, err := nexus.NewClient("http://nexus.example.com", "repo", "u", "p", false); err == nil {
+		t.Fatal("expected error for http without opt-in")
+	}
+
+	if _, err := nexus.NewClient("http://nexus.example.com", "repo", "u", "p", true); err != nil {
+		t.Fatalf("http with opt-in should work: %v", err)
+	}
+
+	if _, err := nexus.NewClient("https://nexus.example.com", "repo", "u", "p", false); err != nil {
+		t.Fatalf("https must not need the opt-in: %v", err)
 	}
 }

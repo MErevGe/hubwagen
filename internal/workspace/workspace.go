@@ -79,6 +79,22 @@ func (w *Workspace) Plugins() ([]Plugin, error) {
 	return existing, nil
 }
 
+// validate rejects plugin entries whose fields could escape the workspace
+// directory or the upload path, e.g. from a tampered metadata file.
+func (p Plugin) validate() error {
+	for _, value := range []string{p.Name, p.Version, p.File} {
+		if err := hub.ValidatePathComponent(value); err != nil {
+			return err
+		}
+	}
+
+	if p.File != filepath.Base(p.File) {
+		return fmt.Errorf("unsafe file name %q", p.File)
+	}
+
+	return nil
+}
+
 // Add records a downloaded release. An existing entry with the same name is
 // replaced; its old archive file is removed if the file name changed.
 func (w *Workspace) Add(release *hub.Release, fileName string) error {
@@ -96,6 +112,10 @@ func (w *Workspace) Add(release *hub.Release, fileName string) error {
 		Checksum:    release.Checksum,
 		Homepage:    release.HomeURL,
 		LogoURL:     release.LogoURL,
+	}
+
+	if err := entry.validate(); err != nil {
+		return err
 	}
 
 	kept := make([]Plugin, 0, len(plugins)+1)
@@ -190,7 +210,15 @@ func (w *Workspace) readMetadata() ([]Plugin, error) {
 		return nil, fmt.Errorf("reading %s: %w", metadataFile, err)
 	}
 
-	return doc.Plugins, nil
+	safe := doc.Plugins[:0]
+
+	for _, p := range doc.Plugins {
+		if p.validate() == nil {
+			safe = append(safe, p)
+		}
+	}
+
+	return safe, nil
 }
 
 func (w *Workspace) writeMetadata(plugins []Plugin) error {

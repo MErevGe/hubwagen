@@ -138,6 +138,16 @@ func (c *Client) Resolve(ctx context.Context, repoName, name string) (*Release, 
 		return nil, fmt.Errorf("package %q has no archive-url/archive-checksum metadata", name)
 	}
 
+	// Name and version end up in file system and upload paths, so remotely
+	// controlled values must never contain path separators or dot segments.
+	if err := ValidatePathComponent(p.NormalizedName); err != nil {
+		return nil, err
+	}
+
+	if err := ValidatePathComponent(p.Version); err != nil {
+		return nil, err
+	}
+
 	normalized, err := NormalizeChecksum(checksum)
 	if err != nil {
 		return nil, err
@@ -158,6 +168,14 @@ func (c *Client) Resolve(ctx context.Context, repoName, name string) (*Release, 
 // Download fetches the release archive into dir, verifies the checksum and
 // returns the file name.
 func (c *Client) Download(ctx context.Context, release *Release, dir string) (string, error) {
+	if err := ValidatePathComponent(release.Name); err != nil {
+		return "", err
+	}
+
+	if err := ValidatePathComponent(release.Version); err != nil {
+		return "", err
+	}
+
 	wantSum, err := NormalizeChecksum(release.Checksum)
 	if err != nil {
 		return "", err
@@ -245,6 +263,17 @@ func (c *Client) getJSON(ctx context.Context, rawURL string, out any) error {
 	}
 
 	return json.Unmarshal(body, out)
+}
+
+// ValidatePathComponent rejects values that could escape a directory when
+// used as part of a file or upload path.
+func ValidatePathComponent(value string) error {
+	if value == "" || strings.HasPrefix(value, ".") ||
+		strings.ContainsAny(value, `/\`) || strings.Contains(value, "..") {
+		return fmt.Errorf("unsafe name or version %q", value)
+	}
+
+	return nil
 }
 
 var checksumRe = regexp.MustCompile(`^[0-9a-f]{64}$`)

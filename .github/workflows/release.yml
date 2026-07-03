@@ -85,7 +85,10 @@ jobs:
           cp dist/hubwagen.exe softgl/
           cp mesa/x64/opengl32.dll softgl/
           cp mesa/x64/libgallium_wgl.dll softgl/ 2>/dev/null || true
-          find mesa -maxdepth 2 -iname '*license*' -exec cp {} softgl/ \;
+          # The mesa-dist-win archive ships no license file; fetch it from the
+          # Mesa repository, pinned to the same version.
+          curl -sL -o softgl/MESA-LICENSE.rst \
+            "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-${MESA_VERSION}/docs/license.rst"
           cat > softgl/README.txt <<'EOF'
           Hubwagen with CPU software rendering (Mesa llvmpipe).
 

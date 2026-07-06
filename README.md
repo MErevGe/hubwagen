@@ -42,6 +42,11 @@ patch version, tags it and publishes a GitHub release with three artifacts:
 Start `hubwagen` (Linux) or `hubwagen.exe` (Windows) — no installation
 required.
 
+On startup Hubwagen checks its GitHub releases for a newer version. If one is
+found it shows a banner with *Update now* (downloads the release, verifies its
+checksum, replaces the executable in place and restarts), *Skip this version*
+(never prompt for that version again) and *Ignore* (dismiss for this session).
+
 Fyne (the GUI toolkit) requires OpenGL 2.0+. Windows VMs without 3D
 acceleration only expose OpenGL 1.1, so use the `softgl` bundle there. On
 Linux, Mesa provides a software fallback out of the box

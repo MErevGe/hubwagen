@@ -102,9 +102,16 @@ func syncPush(t *testing.T, client *nexus.Client, ws *workspace.Workspace, plugi
 		if exists {
 			continue
 		}
-		if err := client.UploadFile(ctx, ws.ArchivePath(p), remotePath); err != nil {
+		f, err := ws.OpenArchive(p)
+		if err != nil {
+			t.Fatalf("open archive: %v", err)
+		}
+		info, _ := f.Stat()
+		if err := client.Upload(ctx, f, info.Size(), remotePath); err != nil {
+			f.Close()
 			t.Fatalf("upload archive: %v", err)
 		}
+		f.Close()
 	}
 
 	merged, err := workspace.MergeIndex(remote, plugins, client.RepositoryURL())

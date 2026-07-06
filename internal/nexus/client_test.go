@@ -1,12 +1,11 @@
 package nexus_test
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/MErevGe/hubwagen/internal/nexus"
@@ -79,15 +78,11 @@ func TestUploadFileAndBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	localFile := filepath.Join(t.TempDir(), "plugin.tar.gz")
-	if err := os.WriteFile(localFile, []byte("archive-bytes"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	ctx := context.Background()
 
-	if err := client.UploadFile(ctx, localFile, "plugins/p/1.0.0/plugin.tar.gz"); err != nil {
-		t.Fatalf("upload file: %v", err)
+	body := bytes.NewReader([]byte("archive-bytes"))
+	if err := client.Upload(ctx, body, int64(body.Len()), "plugins/p/1.0.0/plugin.tar.gz"); err != nil {
+		t.Fatalf("upload: %v", err)
 	}
 
 	if err := client.UploadBytes(ctx, []byte(`{"plugins":[]}`), "index.json"); err != nil {

@@ -21,6 +21,7 @@ const (
 	prefNexusPass      = "nexus.password"
 	prefNexusAllowHTTP = "nexus.allowHttp"
 	prefHubBaseURL     = "artifacthub.url"
+	prefSkippedVersion = "update.skippedVersion"
 )
 
 // App holds the shared state of the running application.
@@ -29,6 +30,7 @@ type App struct {
 	window    fyne.Window
 	registry  *source.Registry
 	workspace *workspace.Workspace
+	version   string
 
 	localTab *localTab
 }
@@ -49,6 +51,7 @@ func Run(version string) error {
 		fyneApp:   fyneApp,
 		registry:  source.NewRegistry(fyneApp.Preferences().String(prefHubBaseURL)),
 		workspace: ws,
+		version:   version,
 	}
 
 	title := "Hubwagen"
@@ -68,7 +71,11 @@ func Run(version string) error {
 	)
 	tabs.OnSelected = func(*container.TabItem) { application.localTab.refresh() }
 
-	application.window.SetContent(tabs)
+	banner := newUpdateBanner(application)
+	application.window.SetContent(container.NewBorder(banner.content, nil, nil, nil, tabs))
+
+	banner.checkInBackground()
+
 	application.window.ShowAndRun()
 
 	return nil

@@ -55,6 +55,12 @@ func newBrowseTab(application *App) fyne.CanvasObject {
 
 	tab.downloadAll = widget.NewButton("Download all", tab.doDownloadAll)
 
+	// The search entry must exist before the source select, whose SetSelected
+	// below fires its callback synchronously and calls doSearch.
+	tab.searchEntry = widget.NewEntry()
+	tab.searchEntry.SetPlaceHolder("Filter plugins… (empty lists everything)")
+	tab.searchEntry.OnSubmitted = func(string) { tab.doSearch() }
+
 	sourceNames := make([]string, len(sources))
 	for i, s := range sources {
 		sourceNames[i] = s.Label()
@@ -71,10 +77,6 @@ func newBrowseTab(application *App) fyne.CanvasObject {
 		}
 	})
 	sourceSelect.SetSelected(tab.src.Label())
-
-	tab.searchEntry = widget.NewEntry()
-	tab.searchEntry.SetPlaceHolder("Filter plugins… (empty lists everything)")
-	tab.searchEntry.OnSubmitted = func(string) { tab.doSearch() }
 
 	toolbar := container.NewBorder(
 		nil, nil,
@@ -95,7 +97,7 @@ func newBrowseTab(application *App) fyne.CanvasObject {
 
 	tab.content = container.NewBorder(toolbar, tab.status, nil, nil, split)
 
-	go func() { fyne.Do(tab.doSearch) }()
+	// The initial listing is already triggered by sourceSelect.SetSelected above.
 
 	return tab.content
 }

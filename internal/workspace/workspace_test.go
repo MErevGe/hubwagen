@@ -10,7 +10,9 @@ import (
 	"github.com/MErevGe/hubwagen/internal/workspace"
 )
 
-const testChecksum = "sha256:ed9a6aab3a24ed6fcea788a93f5c14edf91a7013986ba8dfa8471a5b60a8dc40"
+// testChecksum is the sha256 of the literal archive body "archive" written by
+// addFakePlugin, so Import can verify round-tripped bundles.
+const testChecksum = "sha256:0eb3e36bfb24dcd9bb1d1bece1531216b59539a8fde17ee80224af0653c92aa3"
 
 func addFakePlugin(t *testing.T, ws *workspace.Workspace, name, version string) {
 	t.Helper()
@@ -54,7 +56,7 @@ func TestAddListRemove(t *testing.T) {
 		t.Fatalf("unexpected plugins: %+v", plugins)
 	}
 
-	if err := ws.Remove("alpha-plugin"); err != nil {
+	if err := ws.Remove("alpha-plugin", "1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -68,7 +70,7 @@ func TestAddListRemove(t *testing.T) {
 	}
 }
 
-func TestAddReplacesOldVersion(t *testing.T) {
+func TestAddKeepsMultipleVersions(t *testing.T) {
 	ws, err := workspace.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -78,12 +80,56 @@ func TestAddReplacesOldVersion(t *testing.T) {
 	addFakePlugin(t, ws, "my-plugin", "2.0.0")
 
 	plugins, _ := ws.Plugins()
-	if len(plugins) != 1 || plugins[0].Version != "2.0.0" {
-		t.Fatalf("unexpected plugins: %+v", plugins)
+	if len(plugins) != 2 {
+		t.Fatalf("expected both versions kept, got %+v", plugins)
 	}
 
-	if _, err := os.Stat(filepath.Join(ws.Dir, "my-plugin-1.0.0.tar.gz")); !os.IsNotExist(err) {
-		t.Fatal("old archive still exists after version replace")
+	// Newest first within the same name.
+	if plugins[0].Version != "2.0.0" || plugins[1].Version != "1.0.0" {
+		t.Fatalf("unexpected version order: %+v", plugins)
+	}
+
+	// Both archives must survive.
+	for _, v := range []string{"1.0.0", "2.0.0"} {
+		if _, err := os.Stat(filepath.Join(ws.Dir, "my-plugin-"+v+".tar.gz")); err != nil {
+			t.Fatalf("archive for %s missing: %v", v, err)
+		}
+	}
+
+	// Removing one version leaves the other intact.
+	if err := ws.Remove("my-plugin", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+
+	plugins, _ = ws.Plugins()
+	if len(plugins) != 1 || plugins[0].Version != "2.0.0" {
+		t.Fatalf("unexpected plugins after removing one version: %+v", plugins)
+	}
+}
+
+func TestBuildIndexCollapsesToNewestVersion(t *testing.T) {
+	ws, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	addFakePlugin(t, ws, "my-plugin", "1.0.0")
+	addFakePlugin(t, ws, "my-plugin", "2.0.0")
+
+	plugins, _ := ws.Plugins()
+
+	content, err := workspace.BuildIndex(plugins, "https://n/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var index workspace.Index
+	if err := json.Unmarshal(content, &index); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(index.Plugins) != 1 || index.Plugins[0].Version != "2.0.0" {
+		t.Fatalf("index should list only the newest version, got %+v", index.Plugins)
 	}
 }
 

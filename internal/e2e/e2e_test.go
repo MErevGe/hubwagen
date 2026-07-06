@@ -1,7 +1,7 @@
 //go:build e2e
 
-// End-to-end test against the real Artifact Hub and a real Nexus instance.
-// Run with:
+// End-to-end test against the real official plugins repo (GitHub) and a real
+// Nexus instance. Run with:
 //
 //	go test -tags e2e ./internal/e2e -v \
 //	  -nexus-url=http://nexus:8081 -nexus-repo=headlamp-plugins \
@@ -12,14 +12,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"io"
 	"net/http"
 	"testing"
 
-	"github.com/MErevGe/hubwagen/internal/hub"
 	"github.com/MErevGe/hubwagen/internal/nexus"
+	"github.com/MErevGe/hubwagen/internal/source"
 	"github.com/MErevGe/hubwagen/internal/workspace"
 )
 
@@ -30,31 +29,25 @@ var (
 	nexusPass = flag.String("nexus-pass", "", "Nexus password")
 )
 
-func TestHubToNexusRoundTrip(t *testing.T) {
-	if *nexusURL == "" {
-		t.Skip("no -nexus-url given")
-	}
-
+// downloadFirst downloads one plugin from the official source into a fresh
+// workspace and returns the workspace and the downloaded plugin.
+func downloadFirst(t *testing.T, src *source.Official, pluginName string) (*workspace.Workspace, workspace.Plugin) {
+	t.Helper()
 	ctx := context.Background()
 
-	// 1. Browse Artifact Hub and pick a real plugin.
-	client := hub.NewClient("")
-
-	packages, err := client.Search(ctx, "kubescape", 0, 5)
+	plugins, err := src.List(ctx, pluginName)
 	if err != nil {
-		t.Fatalf("search: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 
-	if len(packages) == 0 {
-		t.Fatal("no packages found on Artifact Hub")
+	var chosen source.Plugin
+	for _, p := range plugins {
+		if p.Name == pluginName {
+			chosen = p
+		}
 	}
-
-	pkg := packages[0]
-
-	// 2. Resolve and download with checksum verification.
-	release, err := client.Resolve(ctx, pkg.RepoName, pkg.Name)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
+	if chosen.Name == "" {
+		t.Fatalf("plugin %q not found among %d results", pluginName, len(plugins))
 	}
 
 	ws, err := workspace.Open(t.TempDir())
@@ -62,73 +55,121 @@ func TestHubToNexusRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fileName, err := client.Download(ctx, release, ws.Dir)
+	version := chosen.Latest()
+	result, err := source.Download(ctx, chosen.Name, version, ws.Dir)
 	if err != nil {
 		t.Fatalf("download: %v", err)
 	}
 
-	if err := ws.Add(release, fileName); err != nil {
+	entry := workspace.Plugin{
+		Name:     chosen.Name,
+		Version:  version.Version,
+		File:     result.FileName,
+		Checksum: result.Checksum,
+		Homepage: chosen.Homepage,
+		Source:   src.ID(),
+	}
+	if err := ws.Add(entry); err != nil {
 		t.Fatal(err)
 	}
 
-	// 3. Upload archive and generated index to the real Nexus.
-	nexusClient, err := nexus.NewClient(*nexusURL, *nexusRepo, *nexusUser, *nexusPass, true)
+	return ws, entry
+}
+
+// syncPush replicates the UI's sync-before-push: fetch remote index, upload
+// missing archives, upload the merged index.
+func syncPush(t *testing.T, client *nexus.Client, ws *workspace.Workspace, plugins []workspace.Plugin) {
+	t.Helper()
+	ctx := context.Background()
+
+	remoteBytes, err := client.FetchIndex(ctx)
+	if err != nil {
+		t.Fatalf("fetch index: %v", err)
+	}
+
+	remote, err := workspace.ParseIndex(remoteBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := nexusClient.TestConnection(ctx); err != nil {
+	for _, p := range plugins {
+		remotePath := workspace.RemotePath(p)
+
+		exists, err := client.Exists(ctx, remotePath)
+		if err != nil {
+			t.Fatalf("exists: %v", err)
+		}
+		if exists {
+			continue
+		}
+		if err := client.UploadFile(ctx, ws.ArchivePath(p), remotePath); err != nil {
+			t.Fatalf("upload archive: %v", err)
+		}
+	}
+
+	merged, err := workspace.MergeIndex(remote, plugins, client.RepositoryURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.UploadBytes(ctx, merged, "index.json"); err != nil {
+		t.Fatalf("upload index: %v", err)
+	}
+}
+
+func TestOfficialToNexusWithConcurrentSync(t *testing.T) {
+	if *nexusURL == "" {
+		t.Skip("no -nexus-url given")
+	}
+
+	src := source.NewOfficial()
+
+	client, err := nexus.NewClient(*nexusURL, *nexusRepo, *nexusUser, *nexusPass, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.TestConnection(context.Background()); err != nil {
 		t.Fatalf("nexus connection: %v", err)
 	}
 
-	plugins, err := ws.Plugins()
-	if err != nil || len(plugins) != 1 {
-		t.Fatalf("workspace plugins: %+v (%v)", plugins, err)
-	}
+	// User A downloads flux and pushes.
+	wsA, fluxPlugin := downloadFirst(t, src, "flux")
+	syncPush(t, client, wsA, []workspace.Plugin{fluxPlugin})
 
-	plugin := plugins[0]
+	// User B — a separate workspace, unaware of A — downloads prometheus and
+	// pushes. Sync-before-push must keep flux in the index.
+	wsB, promPlugin := downloadFirst(t, src, "prometheus")
+	syncPush(t, client, wsB, []workspace.Plugin{promPlugin})
 
-	if err := nexusClient.UploadFile(ctx, ws.ArchivePath(plugin), workspace.RemotePath(plugin)); err != nil {
-		t.Fatalf("upload archive: %v", err)
-	}
-
-	index, err := workspace.BuildIndex(plugins, nexusClient.RepositoryURL())
+	// The served index must now contain BOTH plugins.
+	indexBytes := fetchAnonymously(t, client.RepositoryURL()+"/index.json")
+	index, err := workspace.ParseIndex(indexBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := nexusClient.UploadBytes(ctx, index, "index.json"); err != nil {
-		t.Fatalf("upload index: %v", err)
+	names := map[string]workspace.IndexEntry{}
+	for _, e := range index.Plugins {
+		names[e.Name] = e
+	}
+	if _, ok := names["flux"]; !ok {
+		t.Error("flux was clobbered by the concurrent push")
+	}
+	if _, ok := names["prometheus"]; !ok {
+		t.Error("prometheus missing from the index")
 	}
 
-	// 4. Fetch everything back anonymously, exactly like the Headlamp
-	// in-cluster plugin manager would.
-	fetched := fetchAnonymously(t, nexusClient.RepositoryURL()+"/index.json")
-
-	var parsed workspace.Index
-	if err := json.Unmarshal(fetched, &parsed); err != nil {
-		t.Fatalf("parsing served index: %v", err)
-	}
-
-	if len(parsed.Plugins) != 1 {
-		t.Fatalf("served index has %d plugins", len(parsed.Plugins))
-	}
-
-	entry := parsed.Plugins[0]
-	archive := fetchAnonymously(t, entry.ArchiveURL)
-
-	wantSum, err := hub.NormalizeChecksum(entry.Checksum)
+	// The served flux archive must match its recorded checksum.
+	archive := fetchAnonymously(t, names["flux"].ArchiveURL)
+	wantSum, err := source.NormalizeChecksum(names["flux"].Checksum)
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	gotSum := sha256.Sum256(archive)
 	if hex.EncodeToString(gotSum[:]) != wantSum {
-		t.Fatalf("served archive checksum mismatch")
+		t.Fatal("served flux archive checksum mismatch")
 	}
 
-	t.Logf("round trip OK: %s %s served at %s (%d bytes)",
-		entry.Name, entry.Version, entry.ArchiveURL, len(archive))
+	t.Logf("index served with %d plugins including flux and prometheus", len(index.Plugins))
 }
 
 func fetchAnonymously(t *testing.T, url string) []byte {

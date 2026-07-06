@@ -8,126 +8,224 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 
-	"github.com/MErevGe/hubwagen/internal/hub"
+	"github.com/MErevGe/hubwagen/internal/source"
 )
 
-const searchPageSize = 50
+type browseTab struct {
+	app     *App
+	content fyne.CanvasObject
+
+	src      source.Source
+	plugins  []source.Plugin
+	selected int
+
+	list          *widget.List
+	details       *widget.Label
+	versionSelect *widget.Select
+	status        *widget.Label
+	downloadBtn   *widget.Button
+	downloadAll   *widget.Button
+	searchEntry   *widget.Entry
+}
 
 func newBrowseTab(application *App) fyne.CanvasObject {
-	var packages []hub.Package
+	tab := &browseTab{app: application, selected: -1}
+	sources := application.registry.Sources()
+	tab.src = sources[0]
 
-	selected := -1
+	tab.status = widget.NewLabel("")
+	tab.status.Wrapping = fyne.TextWrapWord
 
-	status := widget.NewLabel("Search Artifact Hub for Headlamp plugins.")
-	status.Wrapping = fyne.TextWrapWord
+	tab.details = widget.NewLabel("")
+	tab.details.Wrapping = fyne.TextWrapWord
 
-	details := widget.NewLabel("")
-	details.Wrapping = fyne.TextWrapWord
-
-	list := widget.NewList(
-		func() int { return len(packages) },
+	tab.list = widget.NewList(
+		func() int { return len(tab.plugins) },
 		func() fyne.CanvasObject { return widget.NewLabel("") },
 		func(id widget.ListItemID, object fyne.CanvasObject) {
-			pkg := packages[id]
-			label := pkg.DisplayName
-			if label == "" {
-				label = pkg.Name
-			}
-
-			object.(*widget.Label).SetText(fmt.Sprintf("%s  (%s)", label, pkg.Version))
+			p := tab.plugins[id]
+			object.(*widget.Label).SetText(fmt.Sprintf("%s  (%s)", p.Label(), p.Latest().Version))
 		},
 	)
+	tab.list.OnSelected = tab.onSelect
 
-	downloadButton := widget.NewButton("Download", nil)
-	downloadButton.Disable()
+	tab.versionSelect = widget.NewSelect(nil, nil)
+	tab.downloadBtn = widget.NewButton("Download", tab.downloadSelected)
+	tab.downloadBtn.Disable()
 
-	list.OnSelected = func(id widget.ListItemID) {
-		selected = id
-		pkg := packages[id]
-		details.SetText(fmt.Sprintf("%s %s\nRepository: %s\n\n%s",
-			pkg.Name, pkg.Version, pkg.RepoName, pkg.Description))
-		downloadButton.Enable()
+	tab.downloadAll = widget.NewButton("Download all", tab.doDownloadAll)
+
+	sourceNames := make([]string, len(sources))
+	for i, s := range sources {
+		sourceNames[i] = s.Label()
 	}
 
-	searchEntry := widget.NewEntry()
-	searchEntry.SetPlaceHolder("Search plugins… (empty lists everything)")
+	sourceSelect := widget.NewSelect(sourceNames, func(label string) {
+		for _, s := range sources {
+			if s.Label() == label {
+				tab.src = s
+				tab.doSearch()
 
-	doSearch := func() {
-		query := searchEntry.Text
-		status.SetText("Searching…")
+				return
+			}
+		}
+	})
+	sourceSelect.SetSelected(tab.src.Label())
 
-		go func() {
-			results, err := application.hubClient.Search(context.Background(), query, 0, searchPageSize)
+	tab.searchEntry = widget.NewEntry()
+	tab.searchEntry.SetPlaceHolder("Filter plugins… (empty lists everything)")
+	tab.searchEntry.OnSubmitted = func(string) { tab.doSearch() }
 
-			fyne.Do(func() {
-				if err != nil {
-					status.SetText("Search failed: " + err.Error())
-					return
-				}
+	toolbar := container.NewBorder(
+		nil, nil,
+		sourceSelect,
+		container.NewHBox(widget.NewButton("Search", tab.doSearch), tab.downloadAll),
+		tab.searchEntry,
+	)
 
-				packages = results
-				selected = -1
+	rightControls := container.NewVBox(
+		widget.NewLabel("Version:"),
+		tab.versionSelect,
+		tab.downloadBtn,
+	)
+	right := container.NewBorder(nil, rightControls, nil, nil, container.NewVScroll(tab.details))
 
-				downloadButton.Disable()
-				list.UnselectAll()
-				list.Refresh()
-				details.SetText("")
-				status.SetText(fmt.Sprintf("%d plugins found.", len(results)))
-			})
-		}()
+	split := container.NewHSplit(tab.list, right)
+	split.SetOffset(0.45)
+
+	tab.content = container.NewBorder(toolbar, tab.status, nil, nil, split)
+
+	go func() { fyne.Do(tab.doSearch) }()
+
+	return tab.content
+}
+
+func (t *browseTab) doSearch() {
+	query := t.searchEntry.Text
+	t.status.SetText(fmt.Sprintf("Loading %s…", t.src.Label()))
+
+	go func() {
+		results, err := t.src.List(context.Background(), query)
+
+		fyne.Do(func() {
+			if err != nil {
+				t.status.SetText("Load failed: " + err.Error())
+
+				return
+			}
+
+			t.plugins = results
+			t.selected = -1
+			t.downloadBtn.Disable()
+			t.versionSelect.SetOptions(nil)
+			t.details.SetText("")
+			t.list.UnselectAll()
+			t.list.Refresh()
+			t.status.SetText(fmt.Sprintf("%d plugins.", len(results)))
+		})
+	}()
+}
+
+func (t *browseTab) onSelect(id widget.ListItemID) {
+	if id < 0 || id >= len(t.plugins) {
+		return
 	}
 
-	searchEntry.OnSubmitted = func(string) { doSearch() }
+	t.selected = id
+	p := t.plugins[id]
+	t.details.SetText(fmt.Sprintf("%s\n%s\n\n%s", p.Label(), p.Homepage, p.Description))
+	t.downloadBtn.Enable()
 
-	downloadButton.OnTapped = func() {
-		if selected < 0 || selected >= len(packages) {
+	// Show the versions we already have, then load the full list in the
+	// background (Artifact Hub only ships the latest version in the listing).
+	known := make([]string, 0, len(p.Versions))
+	for _, v := range p.Versions {
+		known = append(known, v.Version)
+	}
+
+	t.versionSelect.SetOptions(known)
+	t.versionSelect.SetSelected(p.Latest().Version)
+
+	go func() {
+		versions, err := t.src.ListVersions(context.Background(), p.Name)
+		if err != nil || len(versions) == 0 {
 			return
 		}
 
-		pkg := packages[selected]
-		status.SetText("Downloading " + pkg.Name + "…")
-		downloadButton.Disable()
+		fyne.Do(func() {
+			if t.selected != id {
+				return
+			}
 
-		go func() {
-			err := downloadPackage(application, pkg)
-
-			fyne.Do(func() {
-				downloadButton.Enable()
-
-				if err != nil {
-					status.SetText("Download failed: " + err.Error())
-					return
-				}
-
-				status.SetText(fmt.Sprintf("Downloaded %s %s ✓ (see Local Repository tab)",
-					pkg.Name, pkg.Version))
-				application.localTab.refresh()
-			})
-		}()
-	}
-
-	searchBar := container.NewBorder(nil, nil, nil, widget.NewButton("Search", doSearch), searchEntry)
-	right := container.NewBorder(nil, downloadButton, nil, nil, container.NewVScroll(details))
-	split := container.NewHSplit(list, right)
-	split.SetOffset(0.45)
-
-	go func() { fyne.Do(doSearch) }()
-
-	return container.NewBorder(searchBar, status, nil, nil, split)
+			selected := t.versionSelect.Selected
+			t.versionSelect.SetOptions(versions)
+			t.versionSelect.SetSelected(selected)
+		})
+	}()
 }
 
-func downloadPackage(application *App, pkg hub.Package) error {
-	ctx := context.Background()
-
-	release, err := application.hubClient.Resolve(ctx, pkg.RepoName, pkg.Name)
-	if err != nil {
-		return err
+func (t *browseTab) downloadSelected() {
+	if t.selected < 0 || t.selected >= len(t.plugins) {
+		return
 	}
 
-	fileName, err := application.hubClient.Download(ctx, release, application.workspace.Dir)
-	if err != nil {
-		return err
+	p := t.plugins[t.selected]
+
+	version := t.versionSelect.Selected
+	if version == "" {
+		version = p.Latest().Version
 	}
 
-	return application.workspace.Add(release, fileName)
+	t.status.SetText(fmt.Sprintf("Downloading %s %s…", p.Name, version))
+	t.downloadBtn.Disable()
+
+	go func() {
+		err := t.app.storeDownload(context.Background(), t.src, metaFromPlugin(p), version)
+
+		fyne.Do(func() {
+			t.downloadBtn.Enable()
+
+			if err != nil {
+				t.status.SetText("Download failed: " + err.Error())
+
+				return
+			}
+
+			t.status.SetText(fmt.Sprintf("Downloaded %s %s ✓", p.Name, version))
+			t.app.localTab.refresh()
+		})
+	}()
+}
+
+func (t *browseTab) doDownloadAll() {
+	if len(t.plugins) == 0 {
+		return
+	}
+
+	plugins := t.plugins
+	t.downloadAll.Disable()
+	t.downloadBtn.Disable()
+
+	go func() {
+		var failures int
+
+		for i, p := range plugins {
+			version := p.Latest().Version
+
+			progress := fmt.Sprintf("Downloading %d/%d: %s %s…", i+1, len(plugins), p.Name, version)
+			fyne.Do(func() { t.status.SetText(progress) })
+
+			if err := t.app.storeDownload(context.Background(), t.src, metaFromPlugin(p), version); err != nil {
+				failures++
+			}
+		}
+
+		fyne.Do(func() {
+			t.downloadAll.Enable()
+			t.downloadBtn.Enable()
+			t.status.SetText(fmt.Sprintf("Downloaded %d/%d plugins (%d failed).",
+				len(plugins)-failures, len(plugins), failures))
+			t.app.localTab.refresh()
+		})
+	}()
 }

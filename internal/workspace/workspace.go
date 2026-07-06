@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/MErevGe/hubwagen/internal/hub"
+	"github.com/MErevGe/hubwagen/internal/source"
 )
 
 const metadataFile = "hubwagen.json"
@@ -25,6 +25,9 @@ type Plugin struct {
 	Checksum    string `json:"checksum"`
 	Homepage    string `json:"homepage,omitempty"`
 	LogoURL     string `json:"logoUrl,omitempty"`
+	// Source is the id of the source this plugin was downloaded from, used to
+	// check for updates later.
+	Source string `json:"source,omitempty"`
 }
 
 // IndexEntry is one entry of the generated index.json, in the format the
@@ -83,7 +86,7 @@ func (w *Workspace) Plugins() ([]Plugin, error) {
 // directory or the upload path, e.g. from a tampered metadata file.
 func (p Plugin) validate() error {
 	for _, value := range []string{p.Name, p.Version, p.File} {
-		if err := hub.ValidatePathComponent(value); err != nil {
+		if err := source.ValidatePathComponent(value); err != nil {
 			return err
 		}
 	}
@@ -95,23 +98,12 @@ func (p Plugin) validate() error {
 	return nil
 }
 
-// Add records a downloaded release. An existing entry with the same name is
+// Add records a downloaded plugin. An existing entry with the same name is
 // replaced; its old archive file is removed if the file name changed.
-func (w *Workspace) Add(release *hub.Release, fileName string) error {
+func (w *Workspace) Add(entry Plugin) error {
 	plugins, err := w.readMetadata()
 	if err != nil {
 		return err
-	}
-
-	entry := Plugin{
-		Name:        release.Name,
-		DisplayName: release.DisplayName,
-		Description: release.Description,
-		Version:     release.Version,
-		File:        fileName,
-		Checksum:    release.Checksum,
-		Homepage:    release.HomeURL,
-		LogoURL:     release.LogoURL,
 	}
 
 	if err := entry.validate(); err != nil {
@@ -169,6 +161,20 @@ func RemotePath(p Plugin) string {
 	return fmt.Sprintf("plugins/%s/%s/%s", p.Name, p.Version, p.File)
 }
 
+// entryFor turns a local plugin into an index entry with an absolute archive URL.
+func entryFor(p Plugin, base string) IndexEntry {
+	return IndexEntry{
+		Name:        p.Name,
+		DisplayName: p.DisplayName,
+		Description: p.Description,
+		Version:     p.Version,
+		ArchiveURL:  base + "/" + RemotePath(p),
+		Checksum:    p.Checksum,
+		Homepage:    p.Homepage,
+		LogoURL:     p.LogoURL,
+	}
+}
+
 // BuildIndex generates the index.json content. baseURL is the URL under which
 // the repository root will be reachable, e.g.
 // "https://nexus.example.com/repository/headlamp-plugins".
@@ -177,19 +183,61 @@ func BuildIndex(plugins []Plugin, baseURL string) ([]byte, error) {
 	index := Index{Plugins: make([]IndexEntry, 0, len(plugins))}
 
 	for _, p := range plugins {
-		index.Plugins = append(index.Plugins, IndexEntry{
-			Name:        p.Name,
-			DisplayName: p.DisplayName,
-			Description: p.Description,
-			Version:     p.Version,
-			ArchiveURL:  base + "/" + RemotePath(p),
-			Checksum:    p.Checksum,
-			Homepage:    p.Homepage,
-			LogoURL:     p.LogoURL,
-		})
+		index.Plugins = append(index.Plugins, entryFor(p, base))
 	}
 
 	return json.MarshalIndent(index, "", "  ")
+}
+
+// ParseIndex decodes an index.json document; empty input yields an empty index.
+func ParseIndex(data []byte) (Index, error) {
+	index := Index{}
+
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return index, nil
+	}
+
+	if err := json.Unmarshal(data, &index); err != nil {
+		return index, fmt.Errorf("parsing remote index.json: %w", err)
+	}
+
+	return index, nil
+}
+
+// MergeIndex merges the local plugins onto a remote index and returns the
+// combined index.json. Entries are keyed by plugin name; local entries add to
+// or override remote ones, while remote-only entries (published by others) are
+// preserved. This lets several Hubwagen users share one repository without
+// clobbering each other's plugins.
+func MergeIndex(remote Index, localPlugins []Plugin, baseURL string) ([]byte, error) {
+	base := strings.TrimSuffix(baseURL, "/")
+	byName := map[string]IndexEntry{}
+	order := make([]string, 0, len(remote.Plugins)+len(localPlugins))
+
+	appendEntry := func(entry IndexEntry) {
+		if _, seen := byName[entry.Name]; !seen {
+			order = append(order, entry.Name)
+		}
+
+		byName[entry.Name] = entry
+	}
+
+	for _, entry := range remote.Plugins {
+		appendEntry(entry)
+	}
+
+	for _, p := range localPlugins {
+		appendEntry(entryFor(p, base))
+	}
+
+	sort.Strings(order)
+
+	merged := Index{Plugins: make([]IndexEntry, 0, len(order))}
+	for _, name := range order {
+		merged.Plugins = append(merged.Plugins, byName[name])
+	}
+
+	return json.MarshalIndent(merged, "", "  ")
 }
 
 func (w *Workspace) readMetadata() ([]Plugin, error) {

@@ -154,13 +154,38 @@ func newUploadTab(application *App) fyne.CanvasObject {
 
 type progressFunc func(done, total int, message string)
 
-// uploadAll pushes every archive and finally the generated index.json.
+// uploadAll synchronizes with the repository before pushing: it fetches the
+// current index.json, uploads only the archives that are missing remotely (so
+// concurrent Hubwagen users do not re-push each other's files), and finally
+// uploads a merged index that keeps everyone's plugins.
 func uploadAll(application *App, client *nexus.Client, plugins []workspace.Plugin, report progressFunc) error {
 	ctx := context.Background()
 	total := len(plugins) + 1
 
+	remoteBytes, err := client.FetchIndex(ctx)
+	if err != nil {
+		return fmt.Errorf("reading remote index: %w", err)
+	}
+
+	remoteIndex, err := workspace.ParseIndex(remoteBytes)
+	if err != nil {
+		return err
+	}
+
+	report(0, total, fmt.Sprintf("  synchronized: %d plugin(s) already in the repository", len(remoteIndex.Plugins)))
+
 	for i, plugin := range plugins {
 		remotePath := workspace.RemotePath(plugin)
+
+		exists, err := client.Exists(ctx, remotePath)
+		if err != nil {
+			return err
+		}
+
+		if exists {
+			report(i+1, total, fmt.Sprintf("  %s %s → already present, skipped", plugin.Name, plugin.Version))
+			continue
+		}
 
 		if err := client.UploadFile(ctx, application.workspace.ArchivePath(plugin), remotePath); err != nil {
 			return err
@@ -169,7 +194,7 @@ func uploadAll(application *App, client *nexus.Client, plugins []workspace.Plugi
 		report(i+1, total, fmt.Sprintf("  %s %s → %s", plugin.Name, plugin.Version, remotePath))
 	}
 
-	content, err := workspace.BuildIndex(plugins, client.RepositoryURL())
+	content, err := workspace.MergeIndex(remoteIndex, plugins, client.RepositoryURL())
 	if err != nil {
 		return err
 	}
@@ -178,7 +203,7 @@ func uploadAll(application *App, client *nexus.Client, plugins []workspace.Plugi
 		return err
 	}
 
-	report(total, total, "  index.json → index.json")
+	report(total, total, "  merged index.json → index.json")
 
 	return nil
 }

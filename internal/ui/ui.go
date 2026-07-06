@@ -10,7 +10,7 @@ import (
 	"fyne.io/fyne/v2/container"
 
 	"github.com/MErevGe/hubwagen/assets"
-	"github.com/MErevGe/hubwagen/internal/hub"
+	"github.com/MErevGe/hubwagen/internal/source"
 	"github.com/MErevGe/hubwagen/internal/workspace"
 )
 
@@ -27,7 +27,7 @@ const (
 type App struct {
 	fyneApp   fyne.App
 	window    fyne.Window
-	hubClient *hub.Client
+	registry  *source.Registry
 	workspace *workspace.Workspace
 
 	localTab *localTab
@@ -47,7 +47,7 @@ func Run(version string) error {
 
 	application := &App{
 		fyneApp:   fyneApp,
-		hubClient: hub.NewClient(fyneApp.Preferences().String(prefHubBaseURL)),
+		registry:  source.NewRegistry(fyneApp.Preferences().String(prefHubBaseURL)),
 		workspace: ws,
 	}
 
@@ -62,7 +62,7 @@ func Run(version string) error {
 	application.localTab = newLocalTab(application)
 
 	tabs := container.NewAppTabs(
-		container.NewTabItem("Browse Artifact Hub", newBrowseTab(application)),
+		container.NewTabItem("Browse plugins", newBrowseTab(application)),
 		container.NewTabItem("Local Repository", application.localTab.content),
 		container.NewTabItem("Upload to Nexus", newUploadTab(application)),
 	)

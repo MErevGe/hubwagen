@@ -54,12 +54,19 @@ jobs:
             echo "HEAD is already tagged, skipping release."
             exit 0
           fi
-          latest=$(git tag -l 'v*' --sort=-v:refname | head -1)
-          if [ -z "$latest" ]; then
-            version="v0.1.0"
+          # A NEXT_VERSION file forces a specific version (e.g. a minor bump).
+          # It is self-clearing: once that tag exists, releases resume
+          # auto-bumping the patch, so the file can stay in the repo.
+          if [ -f NEXT_VERSION ] && ! git tag -l "$(cat NEXT_VERSION)" | grep -q .; then
+            version="$(cat NEXT_VERSION)"
           else
-            IFS=. read -r major minor patch <<<"${latest#v}"
-            version="v$major.$minor.$((patch + 1))"
+            latest=$(git tag -l 'v*' --sort=-v:refname | head -1)
+            if [ -z "$latest" ]; then
+              version="v0.1.0"
+            else
+              IFS=. read -r major minor patch <<<"${latest#v}"
+              version="v$major.$minor.$((patch + 1))"
+            fi
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"

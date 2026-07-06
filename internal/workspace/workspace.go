@@ -54,11 +54,29 @@ type Workspace struct {
 }
 
 func Open(dir string) (*Workspace, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// Clean and require an absolute directory so later joins stay predictable.
+	clean := filepath.Clean(dir)
+	if !filepath.IsAbs(clean) {
+		return nil, fmt.Errorf("workspace directory must be absolute, got %q", dir)
+	}
+
+	if err := os.MkdirAll(clean, 0o755); err != nil {
 		return nil, err
 	}
 
-	return &Workspace{Dir: dir}, nil
+	return &Workspace{Dir: clean}, nil
+}
+
+// archivePath returns the on-disk path of a plugin archive, constrained to the
+// workspace directory. filepath.Base strips any directory component so a
+// tampered file name can never escape the workspace.
+func (w *Workspace) archivePath(fileName string) string {
+	return filepath.Join(w.Dir, filepath.Base(fileName))
+}
+
+// metadataPath returns the path of the workspace metadata file.
+func (w *Workspace) metadataPath() string {
+	return filepath.Join(w.Dir, filepath.Base(metadataFile))
 }
 
 // Plugins returns the metadata of all downloaded plugins, sorted by name.
@@ -72,7 +90,7 @@ func (w *Workspace) Plugins() ([]Plugin, error) {
 	existing := plugins[:0]
 
 	for _, p := range plugins {
-		if _, err := os.Stat(filepath.Join(w.Dir, p.File)); err == nil {
+		if _, err := os.Stat(w.archivePath(p.File)); err == nil {
 			existing = append(existing, p)
 		}
 	}
@@ -115,7 +133,7 @@ func (w *Workspace) Add(entry Plugin) error {
 	for _, p := range plugins {
 		if p.Name == entry.Name {
 			if p.File != entry.File {
-				os.Remove(filepath.Join(w.Dir, p.File))
+				os.Remove(w.archivePath(p.File))
 			}
 
 			continue
@@ -140,7 +158,7 @@ func (w *Workspace) Remove(name string) error {
 
 	for _, p := range plugins {
 		if p.Name == name {
-			os.Remove(filepath.Join(w.Dir, p.File))
+			os.Remove(w.archivePath(p.File))
 			continue
 		}
 
@@ -152,7 +170,7 @@ func (w *Workspace) Remove(name string) error {
 
 // ArchivePath returns the absolute path of a plugin's archive file.
 func (w *Workspace) ArchivePath(p Plugin) string {
-	return filepath.Join(w.Dir, p.File)
+	return w.archivePath(p.File)
 }
 
 // RemotePath returns the path of a plugin archive below the Nexus repository
@@ -241,7 +259,7 @@ func MergeIndex(remote Index, localPlugins []Plugin, baseURL string) ([]byte, er
 }
 
 func (w *Workspace) readMetadata() ([]Plugin, error) {
-	content, err := os.ReadFile(filepath.Join(w.Dir, metadataFile))
+	content, err := os.ReadFile(w.metadataPath())
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -277,5 +295,5 @@ func (w *Workspace) writeMetadata(plugins []Plugin) error {
 		return err
 	}
 
-	return os.WriteFile(filepath.Join(w.Dir, metadataFile), content, 0o644)
+	return os.WriteFile(w.metadataPath(), content, 0o644)
 }

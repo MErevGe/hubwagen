@@ -58,8 +58,8 @@ type Workspace struct {
 
 func Open(dir string) (*Workspace, error) {
 	clean := filepath.Clean(dir)
-	if !filepath.IsAbs(clean) {
-		return nil, fmt.Errorf("workspace directory must be absolute, got %q", dir)
+	if !filepath.IsAbs(clean) || strings.Contains(clean, "..") {
+		return nil, fmt.Errorf("invalid workspace directory %q", dir)
 	}
 
 	if err := os.MkdirAll(clean, 0o755); err != nil {

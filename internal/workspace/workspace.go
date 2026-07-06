@@ -54,10 +54,9 @@ type Workspace struct {
 }
 
 func Open(dir string) (*Workspace, error) {
-	// Clean and require an absolute directory so later joins stay predictable.
-	clean := filepath.Clean(dir)
-	if !filepath.IsAbs(clean) {
-		return nil, fmt.Errorf("workspace directory must be absolute, got %q", dir)
+	clean, err := sanitizeDir(dir)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := os.MkdirAll(clean, 0o755); err != nil {
@@ -65,6 +64,25 @@ func Open(dir string) (*Workspace, error) {
 	}
 
 	return &Workspace{Dir: clean}, nil
+}
+
+// sanitizeDir cleans a workspace directory and rejects any path that is not
+// absolute or still contains a parent-directory element, so no file operation
+// below it can escape to an arbitrary location.
+func sanitizeDir(dir string) (string, error) {
+	clean := filepath.Clean(dir)
+
+	if !filepath.IsAbs(clean) {
+		return "", fmt.Errorf("workspace directory must be absolute, got %q", dir)
+	}
+
+	for _, part := range strings.Split(clean, string(os.PathSeparator)) {
+		if part == ".." {
+			return "", fmt.Errorf("workspace directory must not contain '..': %q", dir)
+		}
+	}
+
+	return clean, nil
 }
 
 // archivePath returns the on-disk path of a plugin archive, constrained to the

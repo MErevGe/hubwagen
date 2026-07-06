@@ -48,53 +48,39 @@ type Index struct {
 	Plugins []IndexEntry `json:"plugins"`
 }
 
-// Workspace is a directory holding downloaded archives and hubwagen.json.
+// Workspace is a directory holding downloaded archives and hubwagen.json. All
+// file access goes through an os.Root bound to Dir, so a tampered file name can
+// never escape the workspace directory.
 type Workspace struct {
-	Dir string
+	Dir  string
+	root *os.Root
 }
 
 func Open(dir string) (*Workspace, error) {
-	clean, err := sanitizeDir(dir)
-	if err != nil {
-		return nil, err
+	clean := filepath.Clean(dir)
+	if !filepath.IsAbs(clean) {
+		return nil, fmt.Errorf("workspace directory must be absolute, got %q", dir)
 	}
 
 	if err := os.MkdirAll(clean, 0o755); err != nil {
 		return nil, err
 	}
 
-	return &Workspace{Dir: clean}, nil
-}
-
-// sanitizeDir cleans a workspace directory and rejects any path that is not
-// absolute or still contains a parent-directory element, so no file operation
-// below it can escape to an arbitrary location.
-func sanitizeDir(dir string) (string, error) {
-	clean := filepath.Clean(dir)
-
-	if !filepath.IsAbs(clean) {
-		return "", fmt.Errorf("workspace directory must be absolute, got %q", dir)
+	root, err := os.OpenRoot(clean)
+	if err != nil {
+		return nil, err
 	}
 
-	for _, part := range strings.Split(clean, string(os.PathSeparator)) {
-		if part == ".." {
-			return "", fmt.Errorf("workspace directory must not contain '..': %q", dir)
-		}
+	return &Workspace{Dir: clean, root: root}, nil
+}
+
+// Close releases the workspace's directory handle.
+func (w *Workspace) Close() error {
+	if w.root == nil {
+		return nil
 	}
 
-	return clean, nil
-}
-
-// archivePath returns the on-disk path of a plugin archive, constrained to the
-// workspace directory. filepath.Base strips any directory component so a
-// tampered file name can never escape the workspace.
-func (w *Workspace) archivePath(fileName string) string {
-	return filepath.Join(w.Dir, filepath.Base(fileName))
-}
-
-// metadataPath returns the path of the workspace metadata file.
-func (w *Workspace) metadataPath() string {
-	return filepath.Join(w.Dir, filepath.Base(metadataFile))
+	return w.root.Close()
 }
 
 // Plugins returns the metadata of all downloaded plugins, sorted by name.
@@ -108,7 +94,7 @@ func (w *Workspace) Plugins() ([]Plugin, error) {
 	existing := plugins[:0]
 
 	for _, p := range plugins {
-		if _, err := os.Stat(w.archivePath(p.File)); err == nil {
+		if _, err := w.root.Stat(filepath.Base(p.File)); err == nil {
 			existing = append(existing, p)
 		}
 	}
@@ -151,7 +137,7 @@ func (w *Workspace) Add(entry Plugin) error {
 	for _, p := range plugins {
 		if p.Name == entry.Name {
 			if p.File != entry.File {
-				os.Remove(w.archivePath(p.File))
+				w.root.Remove(filepath.Base(p.File))
 			}
 
 			continue
@@ -176,7 +162,7 @@ func (w *Workspace) Remove(name string) error {
 
 	for _, p := range plugins {
 		if p.Name == name {
-			os.Remove(w.archivePath(p.File))
+			w.root.Remove(filepath.Base(p.File))
 			continue
 		}
 
@@ -186,9 +172,10 @@ func (w *Workspace) Remove(name string) error {
 	return w.writeMetadata(kept)
 }
 
-// ArchivePath returns the absolute path of a plugin's archive file.
-func (w *Workspace) ArchivePath(p Plugin) string {
-	return w.archivePath(p.File)
+// OpenArchive opens a plugin's archive file for reading, constrained to the
+// workspace directory. The caller must close it.
+func (w *Workspace) OpenArchive(p Plugin) (*os.File, error) {
+	return w.root.Open(filepath.Base(p.File))
 }
 
 // RemotePath returns the path of a plugin archive below the Nexus repository
@@ -277,7 +264,7 @@ func MergeIndex(remote Index, localPlugins []Plugin, baseURL string) ([]byte, er
 }
 
 func (w *Workspace) readMetadata() ([]Plugin, error) {
-	content, err := os.ReadFile(w.metadataPath())
+	content, err := w.root.ReadFile(metadataFile)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -313,5 +300,5 @@ func (w *Workspace) writeMetadata(plugins []Plugin) error {
 		return err
 	}
 
-	return os.WriteFile(w.metadataPath(), content, 0o644)
+	return w.root.WriteFile(metadataFile, content, 0o644)
 }

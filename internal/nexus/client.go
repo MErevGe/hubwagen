@@ -8,8 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -136,20 +134,9 @@ func (c *Client) Exists(ctx context.Context, remotePath string) (bool, error) {
 	}
 }
 
-// UploadFile PUTs a local file to the given path below the repository root.
-func (c *Client) UploadFile(ctx context.Context, localPath, remotePath string) error {
-	file, err := os.Open(filepath.Clean(localPath))
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-
-	return c.put(ctx, remotePath, file, info.Size())
+// Upload PUTs a reader of the given size to the path below the repository root.
+func (c *Client) Upload(ctx context.Context, body io.Reader, size int64, remotePath string) error {
+	return c.put(ctx, remotePath, body, size)
 }
 
 // UploadBytes PUTs raw content (e.g. the generated index.json) to the given

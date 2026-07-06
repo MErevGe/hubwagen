@@ -187,7 +187,7 @@ func uploadAll(application *App, client *nexus.Client, plugins []workspace.Plugi
 			continue
 		}
 
-		if err := client.UploadFile(ctx, application.workspace.ArchivePath(plugin), remotePath); err != nil {
+		if err := uploadArchive(ctx, application, client, plugin, remotePath); err != nil {
 			return err
 		}
 
@@ -206,4 +206,22 @@ func uploadAll(application *App, client *nexus.Client, plugins []workspace.Plugi
 	report(total, total, "  merged index.json → index.json")
 
 	return nil
+}
+
+// uploadArchive streams a plugin archive from the workspace to Nexus.
+func uploadArchive(ctx context.Context, application *App, client *nexus.Client,
+	plugin workspace.Plugin, remotePath string,
+) error {
+	file, err := application.workspace.OpenArchive(plugin)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+
+	return client.Upload(ctx, file, info.Size(), remotePath)
 }

@@ -143,3 +143,56 @@ func TestNewClientRefusesPlainHTTPWithoutOptIn(t *testing.T) {
 		t.Fatalf("https must not need the opt-in: %v", err)
 	}
 }
+
+func TestFetchIndexAndExists(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/service/rest/v1/status", func(w http.ResponseWriter, _ *http.Request) {})
+	mux.HandleFunc("/repository/headlamp-plugins/index.json", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			io.WriteString(w, `{"plugins": [{"name": "x"}]}`)
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
+	mux.HandleFunc("/repository/headlamp-plugins/plugins/present/1.0.0/present-1.0.0.tar.gz",
+		func(w http.ResponseWriter, _ *http.Request) {})
+	// Everything else 404s (e.g. the missing archive and a missing index).
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client, err := nexus.NewClient(server.URL, "headlamp-plugins", "", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	index, err := client.FetchIndex(ctx)
+	if err != nil || string(index) != `{"plugins": [{"name": "x"}]}` {
+		t.Fatalf("fetch index: %q (%v)", index, err)
+	}
+
+	exists, err := client.Exists(ctx, "plugins/present/1.0.0/present-1.0.0.tar.gz")
+	if err != nil || !exists {
+		t.Fatalf("present archive: exists=%v err=%v", exists, err)
+	}
+
+	missing, err := client.Exists(ctx, "plugins/absent/1.0.0/absent-1.0.0.tar.gz")
+	if err != nil || missing {
+		t.Fatalf("absent archive: exists=%v err=%v", missing, err)
+	}
+}
+
+func TestFetchIndexMissingReturnsNil(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	client, _ := nexus.NewClient(server.URL, "headlamp-plugins", "", "", true)
+
+	index, err := client.FetchIndex(context.Background())
+	if err != nil || index != nil {
+		t.Fatalf("missing index should be nil,nil; got %q (%v)", index, err)
+	}
+}

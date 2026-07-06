@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MErevGe/hubwagen/internal/hub"
 	"github.com/MErevGe/hubwagen/internal/workspace"
 )
+
+const testChecksum = "sha256:ed9a6aab3a24ed6fcea788a93f5c14edf91a7013986ba8dfa8471a5b60a8dc40"
 
 func addFakePlugin(t *testing.T, ws *workspace.Workspace, name, version string) {
 	t.Helper()
@@ -19,18 +20,18 @@ func addFakePlugin(t *testing.T, ws *workspace.Workspace, name, version string) 
 		t.Fatal(err)
 	}
 
-	release := &hub.Release{
-		Package: hub.Package{
-			Name:        name,
-			DisplayName: strings.ToUpper(name),
-			Description: "desc",
-			Version:     version,
-			HomeURL:     "https://example.com/" + name,
-		},
-		Checksum: "sha256:ed9a6aab3a24ed6fcea788a93f5c14edf91a7013986ba8dfa8471a5b60a8dc40",
+	entry := workspace.Plugin{
+		Name:        name,
+		DisplayName: strings.ToUpper(name),
+		Description: "desc",
+		Version:     version,
+		File:        fileName,
+		Checksum:    testChecksum,
+		Homepage:    "https://example.com/" + name,
+		Source:      "official",
 	}
 
-	if err := ws.Add(release, fileName); err != nil {
+	if err := ws.Add(entry); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -143,12 +144,14 @@ func TestAddRejectsUnsafeEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	release := &hub.Release{
-		Package:  hub.Package{Name: "../evil", Version: "1.0.0"},
-		Checksum: "sha256:ed9a6aab3a24ed6fcea788a93f5c14edf91a7013986ba8dfa8471a5b60a8dc40",
+	entry := workspace.Plugin{
+		Name:     "../evil",
+		Version:  "1.0.0",
+		File:     "../evil-1.0.0.tar.gz",
+		Checksum: testChecksum,
 	}
 
-	if err := ws.Add(release, "../evil-1.0.0.tar.gz"); err == nil {
+	if err := ws.Add(entry); err == nil {
 		t.Fatal("expected error for unsafe entry")
 	}
 }
@@ -169,5 +172,52 @@ func TestPluginsSkipsTamperedMetadata(t *testing.T) {
 	plugins, err := ws.Plugins()
 	if err != nil || len(plugins) != 0 {
 		t.Fatalf("tampered entry must be skipped, got %+v (%v)", plugins, err)
+	}
+}
+
+func TestMergeIndexPreservesRemoteAndOverridesLocal(t *testing.T) {
+	remote := workspace.Index{Plugins: []workspace.IndexEntry{
+		{Name: "alpha", Version: "1.0.0", ArchiveURL: "https://n/repo/plugins/alpha/1.0.0/alpha-1.0.0.tar.gz", Checksum: testChecksum},
+		{Name: "beta", Version: "2.0.0", ArchiveURL: "https://n/repo/plugins/beta/2.0.0/beta-2.0.0.tar.gz", Checksum: testChecksum},
+	}}
+
+	local := []workspace.Plugin{
+		{Name: "beta", Version: "3.0.0", File: "beta-3.0.0.tar.gz", Checksum: testChecksum},   // override
+		{Name: "gamma", Version: "1.0.0", File: "gamma-1.0.0.tar.gz", Checksum: testChecksum}, // new
+	}
+
+	merged, err := workspace.MergeIndex(remote, local, "https://n/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var index workspace.Index
+	if err := json.Unmarshal(merged, &index); err != nil {
+		t.Fatal(err)
+	}
+
+	byName := map[string]workspace.IndexEntry{}
+	for _, e := range index.Plugins {
+		byName[e.Name] = e
+	}
+
+	if len(byName) != 3 {
+		t.Fatalf("expected 3 plugins (alpha, beta, gamma), got %d: %+v", len(byName), index.Plugins)
+	}
+	if byName["alpha"].Version != "1.0.0" {
+		t.Errorf("remote-only alpha must be preserved, got %q", byName["alpha"].Version)
+	}
+	if byName["beta"].Version != "3.0.0" {
+		t.Errorf("local beta must override remote, got %q", byName["beta"].Version)
+	}
+	if byName["gamma"].ArchiveURL != "https://n/repo/plugins/gamma/1.0.0/gamma-1.0.0.tar.gz" {
+		t.Errorf("new gamma archiveUrl wrong: %q", byName["gamma"].ArchiveURL)
+	}
+}
+
+func TestParseIndexEmpty(t *testing.T) {
+	index, err := workspace.ParseIndex(nil)
+	if err != nil || len(index.Plugins) != 0 {
+		t.Fatalf("empty parse: %+v (%v)", index, err)
 	}
 }

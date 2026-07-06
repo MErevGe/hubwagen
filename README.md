@@ -2,18 +2,25 @@
 
 <img src="assets/icon.svg" width="96" align="right" alt="Hubwagen icon">
 
-Hubwagen hauls Headlamp plugins from [Artifact Hub](https://artifacthub.io)
-into your own Nexus repository — like a pallet truck for plugin artifacts.
+Hubwagen hauls Headlamp plugins from public sources into your own Nexus
+repository — like a pallet truck for plugin artifacts.
 
 It is a small GUI tool (Windows and Linux) that:
 
-1. **Browses Artifact Hub** for Headlamp plugins (search, details).
+1. **Browses** two sources for Headlamp plugins:
+   [Artifact Hub](https://artifacthub.io) and the official
+   [headlamp-k8s/plugins](https://github.com/headlamp-k8s/plugins) GitHub
+   releases. Pick a specific version, or **Download all** at once.
 2. **Downloads** the plugin archives into a local repository
-   (`~/Hubwagen`), verifying every download against its sha256 checksum.
+   (`~/Hubwagen`), verifying every download against its sha256 checksum, and
+   can **update** downloaded plugins to their latest version.
 3. **Generates an `index.json`** from the downloaded files — the static
    catalog format consumed by Headlamp's in-cluster plugin manager.
-4. **Uploads** archives and index into a Nexus OSS **raw hosted**
-   repository via HTTP PUT.
+4. **Uploads** archives and index into a Nexus OSS **raw hosted** repository
+   via HTTP PUT. Before pushing it **synchronizes** with the repository's
+   current index, so several people can publish to the same Nexus without
+   overwriting each other's plugins — only missing archives are uploaded and
+   the index is merged.
 
 The resulting catalog URL
 (`https://<nexus>/repository/<repo>/index.json`) can be added directly in
@@ -40,9 +47,11 @@ acceleration only expose OpenGL 1.1, so use the `softgl` bundle there. On
 Linux, Mesa provides a software fallback out of the box
 (`LIBGL_ALWAYS_SOFTWARE=1` forces it).
 
-- **Browse Artifact Hub**: search, select a plugin, press *Download*.
+- **Browse plugins**: choose a source (Artifact Hub or the official repo),
+  filter, select a plugin, pick a version and press *Download* — or
+  *Download all* to fetch the latest of every listed plugin.
 - **Local Repository**: shows downloaded archives and a live preview of the
-  generated `index.json`.
+  generated `index.json`, with *Update all to latest* to refresh them.
 - **Upload to Nexus**: enter the Nexus base URL (e.g.
   `https://nexus.example.com`), the raw hosted repository name, username and
   password, then *Test connection* and *Upload plugins + index.json*.

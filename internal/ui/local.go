@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/MErevGe/hubwagen/internal/source"
 	"github.com/MErevGe/hubwagen/internal/workspace"
 )
 
@@ -21,6 +23,7 @@ type localTab struct {
 	preview      *widget.Entry
 	status       *widget.Label
 	removeButton *widget.Button
+	updateButton *widget.Button
 }
 
 func newLocalTab(application *App) *localTab {
@@ -41,6 +44,8 @@ func newLocalTab(application *App) *localTab {
 	tab.removeButton = widget.NewButton("Remove selected", func() { tab.removeSelected() })
 	tab.removeButton.Disable()
 
+	tab.updateButton = widget.NewButton("Update all to latest", func() { tab.updateAll() })
+
 	tab.list.OnSelected = func(id widget.ListItemID) {
 		tab.selected = id
 		tab.removeButton.Enable()
@@ -52,7 +57,7 @@ func newLocalTab(application *App) *localTab {
 
 	left := container.NewBorder(
 		widget.NewLabel("Downloaded plugins ("+application.workspace.Dir+")"),
-		tab.removeButton, nil, nil, tab.list,
+		container.NewVBox(tab.updateButton, tab.removeButton), nil, nil, tab.list,
 	)
 	right := container.NewBorder(widget.NewLabel("index.json preview"), nil, nil, nil, tab.preview)
 
@@ -95,6 +100,79 @@ func (tab *localTab) refresh() {
 	}
 
 	tab.preview.SetText(string(content))
+}
+
+// updateAll re-downloads every managed plugin whose source offers a newer
+// latest version than the one on disk.
+func (tab *localTab) updateAll() {
+	plugins := tab.plugins
+	if len(plugins) == 0 {
+		return
+	}
+
+	tab.updateButton.Disable()
+	tab.status.SetText("Checking for updates…")
+
+	go func() {
+		listings := map[string]map[string]source.Plugin{}
+		updated, skipped, failed := 0, 0, 0
+
+		for _, local := range plugins {
+			src := tab.app.registry.ByID(local.Source)
+			if src == nil {
+				skipped++
+				continue
+			}
+
+			listing, err := tab.sourceListing(listings, src)
+			if err != nil {
+				failed++
+				continue
+			}
+
+			remote, ok := listing[local.Name]
+			if !ok || remote.Latest().Version == local.Version {
+				continue
+			}
+
+			if err := tab.app.storeDownload(context.Background(), src, metaFromPlugin(remote),
+				remote.Latest().Version); err != nil {
+				failed++
+			} else {
+				updated++
+			}
+		}
+
+		fyne.Do(func() {
+			tab.updateButton.Enable()
+			tab.refresh()
+			tab.status.SetText(fmt.Sprintf("Updated %d, up-to-date %d, skipped %d, failed %d.",
+				updated, len(plugins)-updated-skipped-failed, skipped, failed))
+		})
+	}()
+}
+
+// sourceListing lists a source once and caches it by plugin name.
+func (tab *localTab) sourceListing(cache map[string]map[string]source.Plugin,
+	src source.Source,
+) (map[string]source.Plugin, error) {
+	if listing, ok := cache[src.ID()]; ok {
+		return listing, nil
+	}
+
+	plugins, err := src.List(context.Background(), "")
+	if err != nil {
+		return nil, err
+	}
+
+	listing := make(map[string]source.Plugin, len(plugins))
+	for _, p := range plugins {
+		listing[p.Name] = p
+	}
+
+	cache[src.ID()] = listing
+
+	return listing, nil
 }
 
 func (tab *localTab) removeSelected() {

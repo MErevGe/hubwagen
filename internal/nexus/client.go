@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+const maxIndexSize = 32 << 20
+
 type Client struct {
 	BaseURL    string // e.g. https://nexus.example.com
 	Repository string // raw hosted repository name
@@ -89,6 +91,48 @@ func (c *Client) TestConnection(ctx context.Context) error {
 		return fmt.Errorf("repository %q not found", c.Repository)
 	default:
 		return fmt.Errorf("unexpected status %d checking repository", resp.StatusCode)
+	}
+}
+
+// FetchIndex downloads the current index.json from the repository. It returns
+// nil bytes (no error) when the index does not exist yet.
+func (c *Client) FetchIndex(ctx context.Context) ([]byte, error) {
+	indexURL := c.RepositoryURL() + "/index.json"
+
+	resp, err := c.do(ctx, http.MethodGet, indexURL, nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return io.ReadAll(io.LimitReader(resp.Body, maxIndexSize))
+	case http.StatusNotFound:
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("fetching index.json: unexpected status %d", resp.StatusCode)
+	}
+}
+
+// Exists reports whether an asset already exists at the given path below the
+// repository root.
+func (c *Client) Exists(ctx context.Context, remotePath string) (bool, error) {
+	target := fmt.Sprintf("%s/%s", c.RepositoryURL(), strings.TrimPrefix(remotePath, "/"))
+
+	resp, err := c.do(ctx, http.MethodHead, target, nil, 0)
+	if err != nil {
+		return false, err
+	}
+	resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	default:
+		return false, fmt.Errorf("checking %s: unexpected status %d", remotePath, resp.StatusCode)
 	}
 }
 

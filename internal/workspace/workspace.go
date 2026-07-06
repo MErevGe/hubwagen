@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/MErevGe/hubwagen/internal/source"
@@ -99,7 +100,13 @@ func (w *Workspace) Plugins() ([]Plugin, error) {
 		}
 	}
 
-	sort.Slice(existing, func(i, j int) bool { return existing[i].Name < existing[j].Name })
+	sort.Slice(existing, func(i, j int) bool {
+		if existing[i].Name != existing[j].Name {
+			return existing[i].Name < existing[j].Name
+		}
+
+		return compareVersions(existing[i].Version, existing[j].Version) > 0
+	})
 
 	return existing, nil
 }
@@ -120,8 +127,9 @@ func (p Plugin) validate() error {
 	return nil
 }
 
-// Add records a downloaded plugin. An existing entry with the same name is
-// replaced; its old archive file is removed if the file name changed.
+// Add records a downloaded plugin. Plugins are keyed by name and version, so
+// several versions of the same plugin can coexist; re-adding the same version
+// replaces its entry and removes the old archive if the file name changed.
 func (w *Workspace) Add(entry Plugin) error {
 	plugins, err := w.readMetadata()
 	if err != nil {
@@ -135,7 +143,7 @@ func (w *Workspace) Add(entry Plugin) error {
 	kept := make([]Plugin, 0, len(plugins)+1)
 
 	for _, p := range plugins {
-		if p.Name == entry.Name {
+		if p.Name == entry.Name && p.Version == entry.Version {
 			if p.File != entry.File {
 				w.root.Remove(filepath.Base(p.File))
 			}
@@ -151,8 +159,8 @@ func (w *Workspace) Add(entry Plugin) error {
 	return w.writeMetadata(kept)
 }
 
-// Remove deletes a plugin's metadata entry and its archive file.
-func (w *Workspace) Remove(name string) error {
+// Remove deletes the metadata entry and archive of one plugin version.
+func (w *Workspace) Remove(name, version string) error {
 	plugins, err := w.readMetadata()
 	if err != nil {
 		return err
@@ -161,7 +169,7 @@ func (w *Workspace) Remove(name string) error {
 	kept := make([]Plugin, 0, len(plugins))
 
 	for _, p := range plugins {
-		if p.Name == name {
+		if p.Name == name && p.Version == version {
 			w.root.Remove(filepath.Base(p.File))
 			continue
 		}
@@ -203,13 +211,92 @@ func entryFor(p Plugin, base string) IndexEntry {
 // "https://nexus.example.com/repository/headlamp-plugins".
 func BuildIndex(plugins []Plugin, baseURL string) ([]byte, error) {
 	base := strings.TrimSuffix(baseURL, "/")
-	index := Index{Plugins: make([]IndexEntry, 0, len(plugins))}
+	latest := latestPerName(plugins)
+	index := Index{Plugins: make([]IndexEntry, 0, len(latest))}
 
-	for _, p := range plugins {
+	for _, p := range latest {
 		index.Plugins = append(index.Plugins, entryFor(p, base))
 	}
 
 	return json.MarshalIndent(index, "", "  ")
+}
+
+// latestPerName reduces plugins to the newest version of each name, sorted by
+// name. The Headlamp static index is keyed by name, so when the local
+// repository holds several versions of a plugin only the newest is published.
+func latestPerName(plugins []Plugin) []Plugin {
+	best := map[string]Plugin{}
+	order := make([]string, 0, len(plugins))
+
+	for _, p := range plugins {
+		cur, ok := best[p.Name]
+		if !ok {
+			order = append(order, p.Name)
+			best[p.Name] = p
+
+			continue
+		}
+
+		if compareVersions(p.Version, cur.Version) > 0 {
+			best[p.Name] = p
+		}
+	}
+
+	sort.Strings(order)
+
+	out := make([]Plugin, 0, len(order))
+	for _, name := range order {
+		out = append(out, best[name])
+	}
+
+	return out
+}
+
+// compareVersions returns a positive number if version a is newer than b, zero
+// if they are equal and a negative number otherwise. Dotted numeric components
+// are compared first, with a lexical fallback for anything non-numeric.
+func compareVersions(a, b string) int {
+	ap, bp := versionParts(a), versionParts(b)
+
+	for i := 0; i < len(ap) || i < len(bp); i++ {
+		var x, y int
+
+		if i < len(ap) {
+			x = ap[i]
+		}
+
+		if i < len(bp) {
+			y = bp[i]
+		}
+
+		if x != y {
+			return x - y
+		}
+	}
+
+	return strings.Compare(a, b)
+}
+
+func versionParts(v string) []int {
+	v = strings.TrimPrefix(v, "v")
+
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+
+	fields := strings.Split(v, ".")
+	parts := make([]int, 0, len(fields))
+
+	for _, f := range fields {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			break
+		}
+
+		parts = append(parts, n)
+	}
+
+	return parts
 }
 
 // ParseIndex decodes an index.json document; empty input yields an empty index.
@@ -249,7 +336,7 @@ func MergeIndex(remote Index, localPlugins []Plugin, baseURL string) ([]byte, er
 		appendEntry(entry)
 	}
 
-	for _, p := range localPlugins {
+	for _, p := range latestPerName(localPlugins) {
 		appendEntry(entryFor(p, base))
 	}
 
